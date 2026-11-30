@@ -4,7 +4,7 @@
 # - Nura: a signed Flatpak repository on gh-pages, so `flatpak update` works, plus signed
 #   bundles on the release that update from it.
 #
-# Pull requests build and smoke-test the Flatpak for both architectures; only tags publish.
+# CI builds and smoke-tests both Flatpak architectures on pull requests; only tags publish here.
 # The signing key reaches the publish job alone, never a build job.
 
 name: Release
@@ -12,20 +12,17 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # Publishing runs must never race the gh-pages force-push, nor be cancelled halfway.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.ref) || 'release-publish' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-publish
+  cancel-in-progress: false
 
 permissions: read-all
 
 env:
   APP_ID: app.busnes.kyauth
-  MANIFEST: packaging/flatpak/app.busnes.kyauth.yaml
   # Baked into every client's remote; Pages does not follow a repository transfer.
   PAGES_URL: https://busnes-app.github.io/KyAuth-Linux
 
@@ -44,7 +41,6 @@ jobs:
 
   click:
     name: Ubuntu Touch click (arm64)
-    if: (github.event_name != 'pull_request') && github.event.pull_request.draft != true # ci.yml builds it on pull requests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -65,83 +61,8 @@ jobs:
           if-no-files-found: error
 
   flatpak:
-    name: Flatpak (${{ matrix.arch }})
     if: github.event.pull_request.draft != true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runs_on: ubuntu-24.04
-          - arch: aarch64
-            runs_on: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Flatpak tooling
-        run: |
-          sudo apt-get update
-          # elfutils: flatpak-builder strips binaries with eu-strip.
-          sudo apt-get install -y --no-install-recommends \
-            flatpak flatpak-builder ostree appstream desktop-file-utils elfutils
-          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-
-      - name: Validate metadata
-        run: |
-          appstreamcli validate --no-net packaging/nura/app.busnes.kyauth.metainfo.xml
-          desktop-file-validate packaging/nura/app.busnes.kyauth.desktop
-
-      # Flathub's CDN drops pulls now and then; flatpak install resumes, so retry it.
-      - name: Install runtime and SDK
-        run: |
-          set -eu
-          for ref in org.kde.Platform//6.11 org.kde.Sdk//6.11; do
-            for attempt in 1 2 3 4; do
-              flatpak install --user -y --noninteractive flathub "$ref" && continue 2
-              echo "::warning::Pulling $ref failed (attempt $attempt of 4)"
-              sleep $(( attempt * 20 ))
-            done
-            echo "::error::Could not pull $ref from Flathub" >&2
-            exit 1
-          done
-
-      # Runs the ctest suite inside the build (run-tests in the manifest).
-      - name: Build and export
-        run: flatpak-builder --user --force-clean --repo="repo-${{ matrix.arch }}" build-flatpak "$MANIFEST"
-
-      # The app's own smoke test, inside the sandbox: loads the QML, adds an account, visits
-      # every page and locks; any Qt warning fails it. No session bus, so Qt's portal lookups
-      # cannot add warnings of their own.
-      - name: Smoke test
-        run: |
-          env -u DBUS_SESSION_BUS_ADDRESS timeout 60 flatpak-builder --run build-flatpak "$MANIFEST" \
-            env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software kyauth --smoke-test
-
-      - name: Build unsigned bundle
-        run: |
-          flatpak build-bundle --arch="${{ matrix.arch }}" "repo-${{ matrix.arch }}" \
-            "kyauth-${{ matrix.arch }}.flatpak" "$APP_ID" \
-            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: flatpak-bundle-${{ matrix.arch }}-${{ github.sha }}
-          path: kyauth-${{ matrix.arch }}.flatpak
-          if-no-files-found: error
-
-      # tar, uncompressed: OSTree objects are already compressed, and tar keeps the layout.
-      - name: Pack OSTree repo
-        run: tar -cf "repo-${{ matrix.arch }}.tar" "repo-${{ matrix.arch }}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: repo-${{ matrix.arch }}-${{ github.sha }}
-          path: repo-${{ matrix.arch }}.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
+    uses: ./.github/workflows/flatpak-smoke.yml
 
   publish:
     name: Publish release

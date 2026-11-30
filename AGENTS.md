@@ -110,6 +110,8 @@ CredentialProvider) are not ported.
 
 ## Verification
 
+- Merge gate `Test (qt5)` requires the Qt5 and Qt6 suites, the Ubuntu Touch build, fuzzing, and both Flatpak smoke legs on pull requests and merge-queue candidates.
+
 - Scorecard (`.github/workflows/scorecard.yml`) publishes public supply-chain security results on default-branch pushes, weekly and after branch-protection changes. Keep publishing restricted to the default branch, action pins immutable, checkout credentials disabled and OIDC/code-scanning writes scoped to the analysis job. README’s live Scorecard badge needs a successful published run.
 
 - `ctest`: core vectors (RFC 8291, RFC 7914, RFC 6238, KyAuth-Android golden strings);

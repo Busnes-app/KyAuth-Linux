@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: Test (${{ matrix.qt }})
+  native-tests:
+    name: ${{ matrix.qt == 'qt6' && 'Test (qt6)' || 'Qt5 tests' }}
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -117,3 +117,17 @@ jobs:
           name: fuzz-crashes-${{ github.sha }}
           path: ${{ runner.temp }}/crashes/
           if-no-files-found: ignore
+  flatpak:
+    if: github.event.pull_request.draft != true
+    uses: ./.github/workflows/flatpak-smoke.yml
+
+  test:
+    name: Test (qt5)
+    needs: [native-tests, click, fuzz, flatpak]
+    if: (always()) && github.event.pull_request.draft != true
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every CI job to succeed
+        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true
