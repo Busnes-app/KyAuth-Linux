@@ -71,6 +71,8 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-no-binaries.sh
+      - name: Brand output matches packaging/brand-build.json
+        run: python3 -I scripts/brand.py --check
       - name: Install Clickable
         run: pip install --user --require-hashes -r .github/requirements/clickable.txt
       - name: Build click

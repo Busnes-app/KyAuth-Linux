@@ -3,20 +3,20 @@
   <id>app.busnes.kyauth</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>KyAuth</name>
-  <summary>Authenticator codes and KyIdentity sign-in approvals</summary>
+  <name>Zentri.me Auth</name>
+  <summary>Authenticator codes and Zentri.me Account sign-in approvals</summary>
   <developer id="app.busnes">
     <name>Busnes.app</name>
   </developer>
   <description>
     <p>
-      KyAuth keeps your two-factor authentication codes and approves KyIdentity sign-ins on
+      Zentri.me Auth keeps your two-factor authentication codes and approves Zentri.me Account sign-ins on
       your phone.
     </p>
     <ul>
       <li>TOTP codes (SHA-1, SHA-256 and SHA-512; 6 to 8 digits) from an otpauth:// link</li>
-      <li>KyIdentity push sign-in with number matching, over UnifiedPush</li>
-      <li>Everything encrypted under your passcode, and locked when KyAuth leaves the screen</li>
+      <li>Zentri.me Account push sign-in with number matching, over UnifiedPush</li>
+      <li>Everything encrypted under your passcode, and locked when Zentri.me Auth leaves the screen</li>
     </ul>
   </description>
   <launchable type="desktop-id">app.busnes.kyauth.desktop</launchable>

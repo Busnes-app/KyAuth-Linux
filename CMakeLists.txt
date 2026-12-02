@@ -119,6 +119,7 @@ if(KYAUTH_TESTS)
     add_executable(test_controller tests/test_controller.cpp qml/qml.qrc)
     target_link_libraries(test_controller PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Qml Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2)
+    target_compile_definitions(test_controller PRIVATE KYAUTH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME controller COMMAND test_controller)
     # Suite pairs: the ky-ui status colour gate and saved-choice migration.
     add_executable(test_theme tests/test_theme.cpp)

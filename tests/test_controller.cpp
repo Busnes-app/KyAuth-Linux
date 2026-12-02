@@ -495,6 +495,42 @@ private slots:
         QVERIFY(c.notice().isEmpty());
     }
 
+    // Display names come from ky-ui's brand-build.json, never a hard-coded KyAuth.
+    void displayNamesComeFromBrandBuild()
+    {
+        QFile f(QStringLiteral(KYAUTH_SOURCE_DIR "/packaging/brand-build.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject products = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("products")).toObject();
+        const auto native = [&](const char *id) {
+            return products.value(QLatin1String(id)).toObject().value(QStringLiteral("native")).toObject()
+                .value(QStringLiteral("name")).toString();
+        };
+        QCOMPARE(Controller::brandName(), native("kyauth"));
+        QCOMPARE(Controller::identityName(), native("kyidentity"));
+
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        setUp(c);
+        c.lock();
+        c.unlock(QStringLiteral("999999x"));
+        QTRY_VERIFY(!c.busy());
+        QCOMPARE(c.notice(), QStringLiteral("Wrong passcode. %1 attempt(s) left before %2 erases its data.")
+                                 .arg(kWipeAfterFailures - 1).arg(native("kyauth")));
+
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QCOMPARE(engine.rootObjects().constFirst()->property("title").toString(), native("kyauth"));
+        QFile qml(QStringLiteral(":/Main.qml"));
+        QVERIFY(qml.open(QIODevice::ReadOnly));
+        const QString source = QString::fromUtf8(qml.readAll());
+        QVERIFY(!source.contains(QStringLiteral("\"KyAuth")));
+        QVERIFY(!source.contains(QStringLiteral("KyIdentity")));
+    }
+
     void wrongPasscodeCountsDown()
     {
         QTemporaryDir dir;
