@@ -1,7 +1,7 @@
 {
     "name": "kyauth.busnes",
-    "title": "KyAuth",
-    "description": "Authenticator codes and KyIdentity push sign-in approvals.",
+    "title": "Krotri Auth",
+    "description": "Authenticator codes and Krotri Account push sign-in approvals.",
     "version": "@PROJECT_VERSION@",
     "maintainer": "Busnes.app <hello@busnes.app>",
     "architecture": "@CLICK_ARCH@",

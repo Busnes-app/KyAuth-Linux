@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=KyAuth
-Comment=Authenticator codes and KyIdentity sign-in approvals
+Name=Krotri Auth
+Comment=Authenticator codes and Krotri Account sign-in approvals
 Exec=kyauth
 Icon=app.busnes.kyauth
 Terminal=false

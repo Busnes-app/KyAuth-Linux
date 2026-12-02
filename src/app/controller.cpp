@@ -195,7 +195,7 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
     m_failures = 0;
     m_lastFailureMs = 0;
     if (!saveState())
-        return say(tr("Could not save KyAuth's state. Free some storage and try again."));
+        return say(tr("Could not save %1's state. Free some storage and try again.").arg(brandName()));
     setBusy(true);
     QPointer<Controller> self(this);
     const QString path = m_dir + QStringLiteral("/vault.json");
@@ -276,11 +276,11 @@ void Controller::unlock(const QString &passcode)
             v->clearKey();
             if (self->m_failures >= kWipeAfterFailures) {
                 self->wipe();
-                return self->say(tr("Too many wrong passcodes. KyAuth erased its data."));
+                return self->say(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()));
             }
             emit self->tick();
-            self->say(tr("Wrong passcode. %n attempt(s) left before KyAuth erases its data.", nullptr,
-                         kWipeAfterFailures - self->m_failures));
+            self->say(tr("Wrong passcode. %n attempt(s) left before %1 erases its data.", nullptr,
+                         kWipeAfterFailures - self->m_failures).arg(self->brandName()));
         });
     });
     connect(t, &QThread::finished, t, &QObject::deleteLater);
@@ -319,7 +319,7 @@ void Controller::lock()
 QString Controller::unreadableNotice() const
 {
     return tr("Could not read the vault file, so the passcode was not checked and nothing was erased. "
-              "If you installed an older KyAuth, install the newest one. Otherwise erase KyAuth and start over.");
+              "If you installed an older %1, install the newest one. Otherwise erase %1 and start over.").arg(brandName());
 }
 
 void Controller::eraseUnreadable()
@@ -329,7 +329,7 @@ void Controller::eraseUnreadable()
     wipe();
     if (QFile::exists(m_dir + QStringLiteral("/vault.json")))
         return say(tr("Could not erase the vault file. Check the storage and try again."));
-    say(tr("KyAuth erased its data."), "info");
+    say(tr("%1 erased its data.").arg(brandName()), "info");
 }
 
 void Controller::wipe()
@@ -346,7 +346,7 @@ void Controller::wipe()
     m_pending.clear();
     m_vaultUnreadable = false;
     setState(QStringLiteral("setup"));
-    setPushStatus(tr("Push stopped. Restart KyAuth after setting it up again."));
+    setPushStatus(tr("Push stopped. Restart %1 after setting it up again.").arg(brandName()));
 }
 
 bool Controller::saveVault(const QJsonObject &before)
@@ -489,7 +489,7 @@ void Controller::startPush()
     connect(m_up, &UnifiedPush::unregistered, this, [this] {
         m_latestToken.clear();
         saveState();
-        setPushStatus(tr("The push distributor removed KyAuth. Restart KyAuth to register again."));
+        setPushStatus(tr("The push distributor removed %1. Restart %1 to register again.").arg(brandName()));
     });
     connect(m_up, &UnifiedPush::received, this, [this](const QByteArray &body) {
         handlePushBody(body);
@@ -615,8 +615,8 @@ void Controller::notifyDesktop()
     // Fixed text: nothing about the request leaves the app.
     QDBusInterface n(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
                      QStringLiteral("org.freedesktop.Notifications"));
-    n.asyncCall(QStringLiteral("Notify"), QStringLiteral("KyAuth"), 0u, QStringLiteral("app.busnes.kyauth"),
-                tr("Sign-in request"), tr("Open KyAuth to approve or deny."), QStringList(),
+    n.asyncCall(QStringLiteral("Notify"), brandName(), 0u, QStringLiteral("app.busnes.kyauth"),
+                tr("Sign-in request"), tr("Open %1 to approve or deny.").arg(brandName()), QStringList(),
                 QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("app.busnes.kyauth")},
                             {QStringLiteral("urgency"), QVariant::fromValue(uchar(2))}},
                 -1);
@@ -670,7 +670,7 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
         storedKey = keyJson(key);
     }
 
-    const QString deviceName = tr("KyAuth on %1").arg(QSysInfo::machineHostName().left(60));
+    const QString deviceName = tr("%1 on %2").arg(brandName(), QSysInfo::machineHostName().left(60));
     // Serialized once: the proof covers these exact bytes.
     const QByteArray body = QJsonDocument(registrationBody(
                                               r, deviceName,
@@ -723,7 +723,7 @@ void Controller::unpair()
     if (!saveVault(before))
         return;
     clearChallenge();
-    say(tr("Unpaired. Also remove this device in your KyIdentity account."), "info");
+    say(tr("Unpaired. Also remove this device in your %1.").arg(identityName()), "info");
     emit pairingChanged();
     emit tick();
 }

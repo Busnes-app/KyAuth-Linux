@@ -65,7 +65,7 @@ CredentialProvider) are not ported.
   failed key derivation (scrypt out of memory), or a vault file that `Vault::readable`
   refuses (open, format, version, KDF header: power-of-two N below 2^(16r)) checked nothing, so it is
   uncounted and never erases; an unreadable file makes the lock page offer a confirmed
-  "Erase KyAuth and start over". The lock page shows the tries left once one has failed.
+  "Erase <brand name> and start over". The lock page shows the tries left once one has failed.
   A failure time in the future (the clock went back) is moved to now. Creating a
   passcode saves zero failures before the vault is written.
 - The app locks whenever it leaves the foreground. `lock()` bumps an epoch; a key derivation

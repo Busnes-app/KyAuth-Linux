@@ -1,5 +1,6 @@
 #pragma once
 
+#include "brand.h"
 #include "protocol.h"
 #include "totp.h"
 #include "vault.h"
@@ -33,6 +34,9 @@ class Controller : public QObject {
     Q_PROPERTY(bool ubuntuTouch READ ubuntuTouch CONSTANT)
     Q_PROPERTY(bool qrScanner READ qrScanner CONSTANT)
     Q_PROPERTY(QString license READ license CONSTANT)
+    // Display names from packaging/brand-build.json (scripts/brand.py).
+    Q_PROPERTY(QString brandName READ brandName CONSTANT)
+    Q_PROPERTY(QString identityName READ identityName CONSTANT)
 
 public:
     Controller(const QString &dataDir, const ky::ScryptParams &kdf, QObject *parent = nullptr);
@@ -54,6 +58,8 @@ public:
     bool ubuntuTouch() const;
     bool qrScanner() const;
     QString license() const;
+    static QString brandName() { return QStringLiteral(KY_BRAND_NAME); }
+    static QString identityName() { return QStringLiteral(KY_IDENTITY_NAME); }
 
     Q_INVOKABLE void createPasscode(const QString &passcode, const QString &confirm);
     Q_INVOKABLE void unlock(const QString &passcode);

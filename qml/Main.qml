@@ -7,7 +7,7 @@ ApplicationWindow {
     visible: true
     width: 400
     height: 800
-    title: "KyAuth"
+    title: controller.brandName
     color: bg
 
     // The chosen half of a suite pair (ky-ui 0.11.0); see src/app/theme.cpp.
@@ -181,7 +181,7 @@ ApplicationWindow {
             Layout.preferredHeight: parent.size
         }
         Label {
-            text: "KyAuth"
+            text: controller.brandName
             font.pixelSize: parent.size * 0.8
             font.bold: true
             color: win.ink
@@ -475,7 +475,7 @@ ApplicationWindow {
         id: lockPage
         Scrolling {
             Brand { Layout.topMargin: 24; Layout.bottomMargin: 8 }
-            Title { text: qsTr("KyAuth is locked"); font.pixelSize: 26 }
+            Title { text: qsTr("%1 is locked").arg(controller.brandName); font.pixelSize: 26 }
             Body { text: qsTr("Enter your passcode to see your codes and sign-in requests.") }
             Field {
                 id: pass
@@ -507,9 +507,9 @@ ApplicationWindow {
             Pill {
                 objectName: "eraseUnreadable"
                 visible: controller.vaultUnreadable && !controller.busy
-                text: qsTr("Erase KyAuth and start over")
+                text: qsTr("Erase %1 and start over").arg(controller.brandName)
                 danger: true
-                onClicked: confirm.ask(qsTr("Erase KyAuth? Every account in the vault is lost. If you installed an older KyAuth, install the newest one instead."),
+                onClicked: confirm.ask(qsTr("Erase %1? Every account in the vault is lost. If you installed an older %1, install the newest one instead.").arg(controller.brandName),
                                        qsTr("Erase"), function () { controller.eraseUnreadable() })
             }
             BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
@@ -827,7 +827,7 @@ ApplicationWindow {
                             text: controller.pairing.server !== undefined
                                   ? qsTr("Paired with %1 as %2.").arg(controller.pairing.server)
                                                                  .arg(controller.pairing.username || qsTr("unknown user"))
-                                  : qsTr("Approve KyIdentity sign-ins on this phone with number matching.")
+                                  : qsTr("Approve %1 sign-ins on this phone with number matching.").arg(controller.identityName)
                         }
                         Pill {
                             objectName: "connectButton"
@@ -870,7 +870,7 @@ ApplicationWindow {
                     Card {
                         Title { text: qsTr("Security"); font.pixelSize: 18 }
                         Body {
-                            text: qsTr("KyAuth locks when it leaves the screen. Five wrong passcodes in a row erase its data.")
+                            text: qsTr("%1 locks when it leaves the screen. Five wrong passcodes in a row erase its data.").arg(controller.brandName)
                         }
                     }
 
@@ -998,7 +998,7 @@ ApplicationWindow {
                             color: win.ink
                         }
                         Body {
-                            text: qsTr("KyAuth uses these libraries from your system. It does not bundle them.")
+                            text: qsTr("%1 uses these libraries from your system. It does not bundle them.").arg(controller.brandName)
                             font.pixelSize: 13
                         }
                         Repeater {
@@ -1032,7 +1032,7 @@ ApplicationWindow {
                     Back { onClicked: win.page = "settings" }
                     Brand { Layout.alignment: Qt.AlignHCenter; size: 36; Layout.bottomMargin: 16 }
                     Title { text: qsTr("Connect your account"); font.pixelSize: 24 }
-                    Body { text: qsTr("In KyIdentity, open Devices and create a pairing code. It is valid for 90 seconds.") }
+                    Body { text: qsTr("In %1, open Devices and create a pairing code. It is valid for 90 seconds.").arg(controller.identityName) }
                     Pill {
                         visible: controller.qrScanner
                         text: qsTr("Scan QR code")
@@ -1091,7 +1091,7 @@ ApplicationWindow {
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: cancelScan.top
                         anchors.bottomMargin: 16
-                        text: win.scanFor === "pairing" ? qsTr("Point the camera at the KyIdentity pairing code")
+                        text: win.scanFor === "pairing" ? qsTr("Point the camera at the %1 pairing code").arg(controller.identityName)
                                                         : qsTr("Point the camera at the account's QR code")
                         font.pixelSize: 15
                         color: "#ffffff"

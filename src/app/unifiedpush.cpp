@@ -1,4 +1,5 @@
 #include "unifiedpush.h"
+#include "brand.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -41,7 +42,7 @@ void UnifiedPush::start(const QString &token)
     if (!bus.isConnected()
         || !bus.registerObject(QStringLiteral("/org/unifiedpush/Connector"), this, QDBusConnection::ExportAllSlots)
         || !bus.registerService(QLatin1String(kService))) {
-        emit failed(tr("Could not listen on D-Bus. Is KyAuth already running?"));
+        emit failed(tr("Could not listen on D-Bus. Is %1 already running?").arg(QStringLiteral(KY_BRAND_NAME)));
         return;
     }
     const QStringList found = distributors();
@@ -54,15 +55,16 @@ void UnifiedPush::start(const QString &token)
     QDBusInterface dist(m_distributor, kPath, kIface, bus);
     const QVariantMap args{{QStringLiteral("service"), QLatin1String(kService)},
                            {QStringLiteral("token"), m_token},
-                           {QStringLiteral("description"), tr("KyAuth sign-in requests")}};
+                           {QStringLiteral("description"), tr("%1 sign-in requests").arg(QStringLiteral(KY_BRAND_NAME))}};
     auto *watcher = new QDBusPendingCallWatcher(dist.asyncCall(QStringLiteral("Register"), args), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         const QDBusPendingReply<QVariantMap> reply = *w;
         const QVariantMap r = reply.isError() ? QVariantMap() : reply.value();
         if (r.value(QStringLiteral("success")).toString() != QLatin1String("REGISTRATION_SUCCEEDED"))
-            emit failed(tr("The push distributor refused KyAuth (%1).")
-                            .arg(reply.isError() ? reply.error().name() : r.value(QStringLiteral("reason")).toString()));
+            emit failed(tr("The push distributor refused %1 (%2).")
+                            .arg(QStringLiteral(KY_BRAND_NAME),
+                                 reply.isError() ? reply.error().name() : r.value(QStringLiteral("reason")).toString()));
     });
 }
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KyAuth Flatpak repository</title>
+<title>Krotri Auth Flatpak repository</title>
 <style>
   body { margin: 0 auto; max-width: 42rem; padding: 2rem 1.25rem; font: 16px/1.5 system-ui, sans-serif;
          color: #182326; background: #f8f6f0; }
@@ -14,9 +14,9 @@
 </style>
 </head>
 <body>
-<h1>KyAuth for Nura and Linux desktops</h1>
-<p>Authenticator codes and KyIdentity push sign-in approvals. This is KyAuth's signed Flatpak
-repository: install from it once and <code>flatpak update</code> keeps KyAuth current.</p>
+<h1>Krotri Auth for Nura and Linux desktops</h1>
+<p>Authenticator codes and Krotri Account push sign-in approvals. This is Krotri Auth's signed Flatpak
+repository: install from it once and <code>flatpak update</code> keeps Krotri Auth current.</p>
 <pre>flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak remote-add --if-not-exists kyauth @PAGES_URL@/kyauth.flatpakrepo
 flatpak install kyauth app.busnes.kyauth</pre>

@@ -115,7 +115,7 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     // On UT, Qt's own cache paths must fall inside the click's confined directories.
     QGuiApplication::setApplicationName(appDir);
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("KyAuth"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral(KY_BRAND_NAME));
     QGuiApplication::setApplicationVersion(QStringLiteral(KYAUTH_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("app.busnes.kyauth"));
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
@@ -132,7 +132,7 @@ int main(int argc, char *argv[])
     QDir().mkpath(dataDir);
     QLockFile owner(dataDir + QStringLiteral("/kyauth.lock"));
     if (!owner.tryLock(0)) {
-        std::fprintf(stderr, "KyAuth is already running.\n");
+        std::fprintf(stderr, KY_BRAND_NAME " is already running.\n");
         return 1;
     }
     // Materialize the application's platform trust source before requests filter

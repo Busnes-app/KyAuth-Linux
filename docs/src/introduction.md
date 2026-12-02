@@ -1,6 +1,6 @@
-# KyAuth for Linux manual
+# Krotri Auth for Linux manual
 
-Authenticator codes and KyIdentity push approvals for Nura (postmarketOS) and Ubuntu Touch. Linux does not provide the Android account sign-on service or a passkey provider.
+Authenticator codes and Krotri Account push approvals for Nura (postmarketOS) and Ubuntu Touch. Linux does not provide the Android account sign-on service or a passkey provider.
 
 Start with [Getting started](getting-started.md), then [Everyday tasks](using.md).
 Use [Troubleshooting](troubleshooting.md) when something fails. [Reference](reference.md)

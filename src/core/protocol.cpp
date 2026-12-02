@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "brand.h"
 #include "crypto.h"
 
 #include <QCryptographicHash>
@@ -84,7 +85,7 @@ std::optional<PairingRequest> parsePairing(const QString &text, qint64 nowSecond
                                        QStringLiteral("kysignon_device_pairing"),
                                        QStringLiteral("kypost_device_pairing")};
         if (!types.contains(field(o, "type"))) {
-            *error = QStringLiteral("Not a KyIdentity pairing code.");
+            *error = QStringLiteral("Not a " KY_IDENTITY_NAME " pairing code.");
             return std::nullopt;
         }
         server = field(o, "serverUrl");
@@ -106,7 +107,7 @@ std::optional<PairingRequest> parsePairing(const QString &text, qint64 nowSecond
         static const QStringList schemes{QStringLiteral("kyidentity"), QStringLiteral("kysignon"),
                                          QStringLiteral("kypost")};
         if (!schemes.contains(u.scheme().toLower()) || u.host() != QLatin1String("native-pair")) {
-            *error = QStringLiteral("Not a KyIdentity pairing code.");
+            *error = QStringLiteral("Not a " KY_IDENTITY_NAME " pairing code.");
             return std::nullopt;
         }
         const QUrlQuery q(u);
