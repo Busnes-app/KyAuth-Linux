@@ -6,11 +6,11 @@ Add a TOTP account using its `otpauth://totp/` link; Ubuntu Touch can also scan 
 
 ## Sign-in approvals
 
-Unlock Zentri.me Auth when a request arrives. Check that you started the sign-in, then enter the two digits shown on the browser's sign-in screen. Deny an unexpected request. The app locks whenever it leaves the foreground.
+Unlock Krotri Auth when a request arrives. Check that you started the sign-in, then enter the two digits shown on the browser's sign-in screen. Deny an unexpected request. The app locks whenever it leaves the foreground.
 
 ## Changing phones
 
-Enrol the replacement using Zentri.me Account and re-enrol TOTP accounts using each service's recovery process. Verify the replacement before revoking the old device. Do not treat a copy of `vault.json` as a qualified cross-device migration.
+Enrol the replacement using Krotri Account and re-enrol TOTP accounts using each service's recovery process. Verify the replacement before revoking the old device. Do not treat a copy of `vault.json` as a qualified cross-device migration.
 
 ## TOTP setup keys
 

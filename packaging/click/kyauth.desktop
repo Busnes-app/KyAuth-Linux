@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Auth
-Comment=Authenticator codes and Zentri.me Account sign-in approvals
+Comment=Authenticator codes and Krotri Account sign-in approvals
 Exec=kyauth
 Icon=kyauth.png
 Terminal=false

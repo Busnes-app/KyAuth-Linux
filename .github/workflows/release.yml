@@ -182,7 +182,7 @@ jobs:
                 "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo "$ref"
             done
           done
-          flatpak build-update-repo --title="Zentri.me Auth" --generate-static-deltas --prune --prune-depth=3 \
+          flatpak build-update-repo --title="Krotri Auth" --generate-static-deltas --prune --prune-depth=3 \
             --gpg-import=_site/kyauth.gpg \
             "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo
 
@@ -198,10 +198,10 @@ jobs:
           fi
           {
             echo "[Flatpak Repo]"
-            echo "Title=Zentri.me Auth"
+            echo "Title=Krotri Auth"
             echo "Url=$PAGES_URL/repo/"
             echo "Homepage=https://github.com/${{ github.repository }}"
-            echo "Comment=Authenticator codes and Zentri.me Account sign-in approvals"
+            echo "Comment=Authenticator codes and Krotri Account sign-in approvals"
             echo "GPGKey=$(base64 -w0 < _site/kyauth.gpg)"
           } > _site/kyauth.flatpakrepo
           sed "s|@PAGES_URL@|$PAGES_URL|g; s|@REPOSITORY@|${{ github.repository }}|g" \
