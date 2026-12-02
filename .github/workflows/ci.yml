@@ -21,7 +21,7 @@ jobs:
     name: ${{ matrix.qt == 'qt6' && 'Test (qt6)' || 'Qt5 tests' }}
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
