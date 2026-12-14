@@ -1,0 +1,84 @@
+## Local Contracts
+
+- Wire contract: `docs/push-contract.md`, plus the Android contract it extends. Both transports
+  carry the same RFC 8291 `aes128gcm` payload; no plaintext push path exists. The server side is
+  KyIdentity `feat/linux-authenticator`.
+- Registration sends `platform: "linux"` and no attestation; the device is graded `none`.
+- QR pairing uses KyAuth pairing proof v1 (`docs/push-contract.md`): the body carries `userId`
+  and never `pairingToken`/`pinCode`; `KyIdentity-Pairing-Proof` is an HMAC keyed by
+  HMAC-SHA256(token, "kyidentity-pair-key/1") (never SHA-256(token), the server's stored hash)
+  over the exact body bytes, and a 2xx reply is saved only after its header verifies over the
+  exact reply bytes (`pairingReplyVerified`). Requires a KyIdentity release with pairing proof;
+  older servers refuse the pairing. PIN pairing is unchanged.
+- Qt 5.15 is the floor (UT's only stable Qt). Code must build unchanged on Qt 6. OpenSSL >= 3.0.
+- `Controller::request` owns application TLS policy before dispatch: actual QtNetwork
+  OpenSSL >=3 backend, TLS >=1.2, peer verification and fixed
+  `CipherString=DEFAULT@SECLEVEL=2`. `src/core/crypto.cpp` additionally enforces literal
+  certificate sizes. Startup materializes OS CAs; requests filter anchors with no
+  fallback or on-demand roots, force HTTP/1.1/full handshakes and check peer chains
+  in the pre-data `encrypted` signal. Pool only checked connections in `m_net`.
+  Keep CA/name/time validation and manual redirects. Leave key-exchange groups at
+  OpenSSL defaults so >=3.5 can negotiate X25519MLKEM768 with classical fallback;
+  older Ubuntu Touch runtimes remain supported without a PQ claim.
+- KyAuth does not pin KyIdentity's certificate (owner, 2026-11-16, after a request-by-request
+  audit; `docs/ASSURANCE-CASE.md`, Trust boundaries 1). MFA answers and push-token updates are
+  device-signed and bound, so they hold without one. A new request that changes server state must
+  carry a device-key signature over a domain-separated message binding origin and device; a reply
+  field must never grant anything on its own. PIN pairing stays trust on first use (Residual risk).
+  Refuse unavailable backends with an error while retaining offline TOTP. See
+  `SECURITY.md` for profile precedence and external-push scope.
+- `src/core` depends on QtCore and OpenSSL only and holds every protocol and crypto rule;
+  `src/app` is glue. Server-supplied text is rendered as `Text.PlainText`.
+- Secrets live in one scrypt (N=2^17, r=8, p=1) + AES-256-GCM file, `vault.json`, in the
+  data dir (`~/.local/share/kyauth`, or `kyauth.busnes` on UT). `state.json` holds only the
+  non-secret failure counter and push tokens. There is no hardware keystore: the passcode is
+  the only protection against someone with the files, so the minimum is 6 characters.
+- TOTP imports and code generation require at least 10 decoded secret bytes (80 bits) for
+  every HMAC algorithm; the issuer chooses the length (owner decision, Nov 2026). Rows
+  under 16 bytes work and carry a "Short key" warning. Keep `TotpEntry::fromJson`
+  structural: older records under 80 bits must remain readable, visible and unchanged.
+  Show provider re-enrolment guidance for them instead of a code/copy countdown; refuse
+  copying without altering the clipboard. Removal remains an explicit user choice. No
+  vault-format migration or secret padding. The Add sheet takes an `otpauth://` link or a
+  typed Base32 setup key with a name (`Controller::addKey`).
+- Wrong passcodes: delays 0/5/30/300 s; the 5th consecutive failure erases local data.
+  Unlock derives the key first (`Vault::derive`, worker thread), then counts and saves the
+  attempt, then checks the GCM tag (`Vault::unseal`). An attempt that could not be saved, a
+  failed key derivation (scrypt out of memory), or a vault file that `Vault::readable`
+  refuses (open, format, version, KDF header: power-of-two N below 2^(16r)) checked nothing, so it is
+  uncounted and never erases; an unreadable file makes the lock page offer a confirmed
+  "Erase <brand name> and start over". The lock page shows the tries left once one has failed.
+  A failure time in the future (the clock went back) is moved to now. Creating a
+  passcode saves zero failures before the vault is written.
+- The app locks whenever it leaves the foreground. `lock()` bumps an epoch; a key derivation
+  that finishes in an older epoch never opens the vault. An unanswered push request is
+  requeued, still encrypted, and re-checked on the next unlock. A challenge ID the server
+  has answered is never shown again until it expires, and its queued copy is dropped; 429,
+  5xx and no response leave it answerable. The locked queue holds 8
+  pushes and drops the oldest.
+- Approve/deny carry the challenge ID the screen showed; the controller refuses any other,
+  and the QML clears a typed number when the shown request changes.
+- One process owns the data directory (`kyauth.lock`, `QLockFile`). Every vault change goes
+  through `saveVault(before)`, which restores the in-memory data if the write fails.
+- The UnifiedPush connector accepts calls only with its token and only from the current owner
+  of the chosen distributor's bus name.
+- Look (`src/app/theme.cpp`, ky-ui 0.11.0): six light/dark pairs (Busnes, Matter, Ocean, Forest,
+  Ky, Nord), Busnes by default, plus System (default), Light or Dark. The choice lives in
+  `theme.ini` in the config dir, never in `vault.json` or `state.json`, and survives an erase.
+  A stored half becomes its pair with that half forced; anything removed or unknown becomes
+  Busnes following the system. System dark comes from Qt >= 6.5, else the XDG portal's
+  `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,
+  warning and success are never the accent and always show a dot and a word; `tests/test_theme.cpp`
+  ports ky-ui's `check-status-colours.mjs` gate. Copy new values from ky-ui, do not invent them.
+- Type and shell: the suite face Space Grotesk (`fonts/Space_Grotesk`, OFL) is compiled into
+  `qml.qrc` and registered by `ky::theme::loadBundledFonts()` before QML loads, as KyPost for
+  Linux does; every package installs `SpaceGrotesk-OFL.txt`. QML follows the suite shell rules:
+  icon-plus-label tabs on the page surface with an accent-soft pill on the current one, ink (never
+  accent) text on accent-soft, codes in ink with the accent only on the countdown bar, sentence-case
+  labels, nothing under the brand, destructive actions in danger. Sub-pages go back through an
+  outline chevron-left icon button named "Back" in the title row; the licence reflows its 80-column
+  file breaks within paragraphs.
+- `docs/ASSURANCE-CASE.md` cites code paths for each security claim; a change that moves a trust
+  boundary or a cited path updates it in the same PR. `docs/VERIFYING-RELEASES.md` describes the
+  signed Flatpak repository and stays marked untested until a release is published and checked.
+  The coding standard and its enforcing checks are in `CONTRIBUTING.md`.
