@@ -26,13 +26,12 @@ QColor hex(const char *value) { return QColor(QLatin1String(value)); }
 // Suite palettes without a pressed colour use ky-ui's derived panel hover: 7% ink over the panel.
 Half make(const char *id, const char *name, const char *pair, bool dark, const char *bg, const char *panel,
           const char *ink, const char *inkStrong, const char *accent, const char *accentSoft, const char *line,
-          const char *accentInk, const char *sidebarStart, const char *sidebarEnd,
-          const char *pressed = nullptr, const char *danger = nullptr, const char *success = nullptr)
+          const char *accentInk, const char *pressed = nullptr, const char *danger = nullptr, const char *success = nullptr)
 {
     Half h{QLatin1String(id), QLatin1String(name), QLatin1String(pair), dark,
            hex(bg), hex(panel), {}, hex(inkStrong), hex(ink), hex(accent), hex(accentSoft), hex(line),
            hex(accentInk), dark ? dangerDark : dangerLight, dark ? warningDark : warningLight,
-           dark ? successDark : successLight, hex(sidebarStart), hex(sidebarEnd)};
+           dark ? successDark : successLight};
     h.pressed = pressed ? hex(pressed) : mix(h.panel, 93, h.ink);
     if (danger)
         h.danger = hex(danger);
@@ -67,37 +66,37 @@ const QList<Half> &halves()
     static const QList<Half> all{
 #if KY_BRAND_KROTRI
         make("heather-light", "Heather Light", "heather-pair", false, "#f3f4f7", "#ffffff", "#4c5061", "#1b1e2b",
-             "#5b4482", "#ece8f5", "#c8cbd6", "#ffffff", "#e9ebf0", "#e9ebf0"),
+             "#5b4482", "#ece8f5", "#c8cbd6", "#ffffff"),
         make("heather-dark", "Heather Dark", "heather-pair", true, "#1e212b", "#282c38", "#bcc1d4", "#eff1f7",
-             "#baa6e3", "#35314a", "#43485c", "#1e212b", "#232632", "#232632"),
+             "#baa6e3", "#35314a", "#43485c", "#1e212b"),
 #else
         make("busnes-light", "Busnes Light", "busnes-pair", false, "#f8f6f0", "#ffffff", "#566461", "#182326",
-             "#bf3f18", "#fbf0ec", "#38182326", "#ffffff", "#f2efe7", "#f2efe7", "#f2efe7"),
+             "#bf3f18", "#fbf0ec", "#38182326", "#ffffff", "#f2efe7"),
         make("busnes-dark", "Busnes Dark", "busnes-pair", true, "#182326", "#1f2b2e", "#b3bcb8", "#f2efe8",
-             "#f5865f", "#2b2622", "#3df2efe8", "#182326", "#1f2b2e", "#1f2b2e", "#2b383a"),
+             "#f5865f", "#2b2622", "#3df2efe8", "#182326", "#2b383a"),
 #endif
         make("light-matter", "Matter Light", "matter-pair", false, "#f5efe5", "#fff8ee", "#4c3d32", "#2d1f15",
-             "#805a39", "#e2d0b8", "#d4c7b5", "#ffffff", "#ede2d2", "#ede2d2"),
+             "#805a39", "#e2d0b8", "#d4c7b5", "#ffffff"),
         make("dark-matter", "Matter Dark", "matter-pair", true, "#1d1b19", "#292725", "#cfc6bb", "#f0e9df",
-             "#c29a72", "#49392c", "#45403a", "#24170f", "#25221f", "#25221f"),
+             "#c29a72", "#49392c", "#45403a", "#24170f"),
         make("keystone-light", "Keystone Light", "keystone-pair", false, "#f4f4f9", "#ffffff", "#4b4d63", "#181926",
-             "#4c42b3", "#eae8fa", "#cacad9", "#ffffff", "#ececf4", "#ececf4"),
+             "#4c42b3", "#eae8fa", "#cacad9", "#ffffff"),
         make("keystone-dark", "Keystone Dark", "keystone-pair", true, "#13141f", "#1c1e2e", "#b5b8cf", "#eff0fa",
-             "#a59eff", "#28284a", "#383a54", "#13141f", "#171927", "#171927"),
+             "#a59eff", "#28284a", "#383a54", "#13141f"),
         // Forest's success is teal: the shared green sits too close to its green accent.
         make("forest-light", "Forest Light", "forest-pair", false, "#f3f6ef", "#fcfdf9", "#435342", "#203322",
-             "#4b6b37", "#e2ebda", "#c5d0bc", "#ffffff", "#e8eee1", "#e8eee1", nullptr, nullptr, "#00737a"),
+             "#4b6b37", "#e2ebda", "#c5d0bc", "#ffffff", nullptr, nullptr, "#00737a"),
         make("forest", "Forest Dark", "forest-pair", true, "#142018", "#1f2f24", "#c7dbc7", "#e3f0df",
-             "#8faa74", "#3a5837", "#4f694f", "#12200f", "#18261c", "#223629", nullptr, nullptr, "#6ee0d0"),
+             "#8faa74", "#3a5837", "#4f694f", "#12200f", nullptr, nullptr, "#6ee0d0"),
         // Damson's danger is vermilion: the shared crimson sits too close to its berry accent.
         make("damson-light", "Damson Light", "damson-pair", false, "#f5f4f6", "#ffffff", "#504b57", "#1f1b24",
-             "#882c5b", "#f6e5ee", "#cfc9d4", "#ffffff", "#eceaef", "#eceaef", nullptr, "#bd2315"),
+             "#882c5b", "#f6e5ee", "#cfc9d4", "#ffffff", nullptr, "#bd2315"),
         make("damson-dark", "Damson Dark", "damson-pair", true, "#1d1d26", "#272733", "#c2bfd0", "#f2f0f7",
-             "#e391c2", "#412a3b", "#454457", "#1d1d26", "#22222c", "#22222c", nullptr, "#ff9173"),
+             "#e391c2", "#412a3b", "#454457", "#1d1d26", nullptr, "#ff9173"),
         make("paper", "Nord Light", "nord-pair", false, "#eceff4", "#ffffff", "#4c566a", "#2e3440",
-             "#4a6a94", "#dbe4ef", "#c5cdd9", "#ffffff", "#e5e9f0", "#e5e9f0"),
+             "#4a6a94", "#dbe4ef", "#c5cdd9", "#ffffff"),
         make("nord", "Nord Dark", "nord-pair", true, "#2e3440", "#3b4252", "#d8dee9", "#eceff4",
-             "#88c0d0", "#3388c0d0", "#4c566a", "#0d0f14", "#3b4252", "#3b4252", "#434c5e", "#ecc4c8", "#bcd4aa"),
+             "#88c0d0", "#3388c0d0", "#4c566a", "#0d0f14", "#434c5e", "#ecc4c8", "#bcd4aa"),
     };
     return all;
 }
@@ -282,8 +281,6 @@ QVariantMap Theme::colors() const
             {QStringLiteral("accent"), h.accent},
             {QStringLiteral("accentSoft"), h.accentSoft},
             {QStringLiteral("accentInk"), h.accentInk},
-            {QStringLiteral("sidebarStart"), h.sidebarStart},
-            {QStringLiteral("sidebarEnd"), h.sidebarEnd},
             {QStringLiteral("danger"), h.danger},
             {QStringLiteral("warning"), h.warning},
             {QStringLiteral("success"), h.success},

@@ -20,7 +20,7 @@ for value in (name, identity):
         sys.exit(f"brand name {value!r} needs escaping this script does not do")
 
 approvals = f"Authenticator codes and {identity} sign-in approvals"
-site = f"""<h1>{name} for Nura and Linux desktops</h1>
+site = f"""<h1>{name} for Nura</h1>
 <p>Authenticator codes and {identity} push sign-in approvals. This is {name}'s signed Flatpak
 repository: install from it once and <code>flatpak update</code> keeps {name} current.</p>"""
 # Packaging fields: (file, pattern, replacement), each pattern matching exactly once.

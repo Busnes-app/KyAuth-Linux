@@ -14,8 +14,7 @@ namespace ky::theme {
 struct Half {
     QString id, name, pair;
     bool dark;
-    QColor bg, panel, pressed, ink, muted, accent, accentSoft, line, accentInk, danger, warning, success,
-        sidebarStart, sidebarEnd;
+    QColor bg, panel, pressed, ink, muted, accent, accentSoft, line, accentInk, danger, warning, success;
 };
 
 struct Pair {

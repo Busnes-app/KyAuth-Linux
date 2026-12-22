@@ -15,7 +15,7 @@ add_executable(scan_fuzzer scan_fuzzer.cpp
     ${PROJECT_SOURCE_DIR}/src/core/crypto.cpp
     ${PROJECT_SOURCE_DIR}/src/core/protocol.cpp
     ${PROJECT_SOURCE_DIR}/src/core/totp.cpp)
-target_include_directories(scan_fuzzer PRIVATE ${PROJECT_SOURCE_DIR}/src/core ${KYAUTH_BRAND_OUT})
+target_include_directories(scan_fuzzer PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(scan_fuzzer PRIVATE Qt${QT_VERSION_MAJOR}::Core OpenSSL::Crypto)
 target_compile_options(scan_fuzzer PRIVATE -fsanitize=fuzzer,address,undefined
     -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)

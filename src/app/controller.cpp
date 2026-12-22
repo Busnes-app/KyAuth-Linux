@@ -635,6 +635,22 @@ QVariantMap Controller::pairing() const
             {QStringLiteral("username"), p.value(QStringLiteral("username")).toString()}};
 }
 
+QVariantMap Controller::readPairing(const QString &code)
+{
+    QString error;
+    const auto req = parsePairing(code, QDateTime::currentSecsSinceEpoch(), &error);
+    if (!req) {
+        say(error);
+        return {};
+    }
+    // Encoded: a look-alike international name shows as xn--.
+    const QUrl origin(originOf(req->serverUrl));
+    const QString host = origin.host(QUrl::FullyEncoded);
+    return {{QStringLiteral("server"), origin.toString(QUrl::FullyEncoded)},
+            {QStringLiteral("username"), req->username},
+            {QStringLiteral("krotri"), krotri() && host.endsWith(QLatin1String(".krotri.app"))}};
+}
+
 void Controller::pair(const QString &code)
 {
     if (!m_vault || m_busy)
@@ -719,11 +735,12 @@ void Controller::unpair()
     if (!m_vault)
         return;
     const QJsonObject before = m_vault->data;
+    const QString server = pairing().value(QStringLiteral("server")).toString();
     m_vault->data.remove(QStringLiteral("pairing"));
     if (!saveVault(before))
         return;
     clearChallenge();
-    say(tr("Unpaired. Also remove this device in your %1.").arg(identityName()), "info");
+    say(tr("Unpaired. Also remove this device in your account at %1.").arg(server), "info");
     emit pairingChanged();
     emit tick();
 }

@@ -11,7 +11,7 @@
   <description>
     <p>
       @KY_BRAND_NAME@ keeps your two-factor authentication codes and approves @KY_IDENTITY_NAME@ sign-ins on
-      your phone or computer.
+      your phone.
     </p>
     <ul>
       <li>TOTP codes (SHA-1, SHA-256 and SHA-512; 6 to 8 digits) from an otpauth:// link</li>
@@ -26,15 +26,11 @@
     <category>Utility</category>
     <category>Security</category>
   </categories>
-  <!-- One window for desktops and for phones from 360 px wide, in either orientation. -->
+  <!-- For phones only, from 360 px wide. -->
   <requires>
     <display_length compare="ge">360</display_length>
-  </requires>
-  <supports>
-    <control>pointing</control>
-    <control>keyboard</control>
     <control>touch</control>
-  </supports>
+  </requires>
   <branding>
     <color type="primary" scheme_preference="light">@KY_COLOR_LIGHT@</color>
     <color type="primary" scheme_preference="dark">@KY_COLOR_DARK@</color>

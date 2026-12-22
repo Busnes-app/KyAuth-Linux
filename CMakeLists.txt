@@ -51,7 +51,7 @@ add_library(kyauthcore STATIC
     src/core/protocol.cpp
     src/core/totp.cpp
     src/core/vault.cpp)
-target_include_directories(kyauthcore PUBLIC src/core ${KYAUTH_BRAND_OUT})
+target_include_directories(kyauthcore PUBLIC src/core)
 target_link_libraries(kyauthcore PUBLIC Qt${QT_VERSION_MAJOR}::Core OpenSSL::Crypto)
 
 # App logic without the UI, shared by the binary and the controller tests.
@@ -59,7 +59,7 @@ add_library(kyauthapp STATIC
     src/app/controller.cpp
     src/app/theme.cpp
     src/app/unifiedpush.cpp)
-target_include_directories(kyauthapp PUBLIC src/app)
+target_include_directories(kyauthapp PUBLIC src/app ${KYAUTH_BRAND_OUT})
 target_link_libraries(kyauthapp PUBLIC kyauthcore
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::DBus)
 if(KYAUTH_UBUNTU_TOUCH)

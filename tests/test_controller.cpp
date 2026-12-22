@@ -112,6 +112,16 @@ class TestController : public QObject {
     }
     static QQuickItem *item(QQuickWindow *window, const char *name) { return items(window, name).value(0); }
 
+    const QString pairingToken = QStringLiteral("00112233445566778899aabbccddeeff0011223344556677");
+    QString pairingCode(const QString &server) const
+    {
+        return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("kyidentity_device_pairing")},
+                                                           {QStringLiteral("serverUrl"), server},
+                                                           {QStringLiteral("pairingToken"), pairingToken},
+                                                           {QStringLiteral("userId"), QStringLiteral("u1")},
+                                                           {QStringLiteral("username"), QStringLiteral("alice")}}).toJson());
+    }
+
     static bool readOnly(const QString &dir, bool on)
     {
         return QFile::setPermissions(dir, on ? QFileDevice::ReadOwner | QFileDevice::ExeOwner
@@ -752,25 +762,23 @@ private slots:
         QCOMPARE(c.accounts().first().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Forge"));
     }
 
-    // The real QML on phones (both ways up), in a small window and on a desktop: nothing runs off
+    // The real QML on phones, both ways up: nothing runs off
     // the side, controls are big enough to touch, and the signed-out pages end with the legal lines.
     // KYAUTH_TEST_CAPTURE_DIR=<dir> also saves each page, light and dark.
     void everyPageFits_data()
     {
         QTest::addColumn<QSize>("size");
-        QTest::addColumn<bool>("wide");
+        QTest::addColumn<bool>("sideways");
         QTest::newRow("phone") << QSize(360, 720) << false;
         QTest::newRow("phone on its side") << QSize(720, 360) << true;
         QTest::newRow("small phone on its side") << QSize(640, 360) << true;
         QTest::newRow("phone with its keyboard up") << QSize(360, 430) << false;
-        QTest::newRow("default desktop window") << QSize(1000, 680) << true;
-        QTest::newRow("desktop") << QSize(1280, 800) << true;
     }
 
     void everyPageFits()
     {
         QFETCH(QSize, size);
-        QFETCH(bool, wide);
+        QFETCH(bool, sideways);
         const QString captures = qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR");
         QTemporaryDir dir;
         FakeController c(dir.path(), fast);
@@ -789,7 +797,7 @@ private slots:
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         QCOMPARE(window->size(), size);
-        QCOMPARE(window->property("wide").toBool(), wide);
+        QCOMPARE(window->property("sideways").toBool(), sideways);
 
         const auto check = [&](const char *page) {
             QTest::qWait(60); // layouts settle over a polish or two
@@ -849,19 +857,32 @@ private slots:
             window->setProperty("page", QLatin1String(page));
             CHECK_PAGE(page);
         }
-        QVERIFY(QMetaObject::invokeMethod(window, "addRequested"));
-        QTRY_VERIFY(window->property("sheetOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(item(window, "addButton"), "clicked"));
         QTRY_VERIFY(item(window, "otpUri"));
-        QTest::qWait(300); // the popup's opening transition
+        item(window, "otpUri")->forceActiveFocus();
         item(window, "otpUri")->setProperty("text", QStringLiteral("JBSWY3DPEHPK3PXP"));
         QTest::qWait(60);
         QQuickItem *field = item(window, "otpUri");
-        QVERIFY(field->hasActiveFocus());
         QVERIFY(field->mapToScene(QPointF()).y() >= 0 && field->mapToScene(QPointF(0, field->height())).y() <= size.height());
-        if (!captures.isEmpty())
-            QVERIFY(window->grabWindow().save(QStringLiteral("%1/add-%2x%3-light.png").arg(captures).arg(size.width()).arg(size.height())));
+        CHECK_PAGE("add");
         QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!window->property("sheetOpen").toBool());
+        QTRY_VERIFY(!item(window, "otpUri"));
+
+        window->setProperty("page", QStringLiteral("connect"));
+        QTRY_VERIFY(item(window, "pairCode"));
+        if (Controller::krotri()) {
+            QVERIFY(QMetaObject::invokeMethod(item(window, "connectSelfHosted"), "picked"));
+            CHECK_PAGE("connect-selfhosted");
+        }
+        for (const char *host : {"id.krotri.app", "id.a-rather-long-host-name.example.com:8443"}) {
+            item(window, "pairCode")->setProperty("text", pairingCode(QStringLiteral("https://") + QLatin1String(host)));
+            QVERIFY(QMetaObject::invokeMethod(item(window, "pairButton"), "clicked"));
+            QTRY_VERIFY(item(window, "confirmQuestion"));
+            CHECK_PAGE(host[3] == 'k' ? "confirm-krotri" : "confirm-selfhosted");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!item(window, "confirmQuestion"));
+        }
+        window->setProperty("page", QStringLiteral("vault"));
 
         pair(c);
         c.handlePushBody(challengePush(c, "c1"));
@@ -874,16 +895,17 @@ private slots:
                 QVERIFY(window->grabWindow().save(QStringLiteral("%1/request-%2x%3-%4.png").arg(captures).arg(size.width())
                                                       .arg(size.height()).arg(QLatin1String(mode))));
         }
-        QCOMPARE(item(window, "rail") != nullptr, wide);
-        QCOMPARE(item(window, "nav_vault") != nullptr, !wide);
+        // Tabs sit below, or down the left side.
+        const QPointF first = item(window, "nav_vault")->mapToScene(QPointF()), last = item(window, "nav_settings")->mapToScene(QPointF());
+        QVERIFY(sideways ? first.y() < last.y() && first.x() == last.x() : first.x() < last.x() && first.y() == last.y());
         c.lock();
         CHECK_PAGE("lock");
 #undef CHECK_PAGE
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
     }
 
-    // The real QML without a pointer: every task from the keyboard, and none past the lock.
-    void keyboardReachesEverything()
+    // The real QML without a pointer: Tab reaches the codes, Enter copies, Delete asks first.
+    void keyboardReachesTheCodes()
     {
         QTemporaryDir dir;
         FakeController c(dir.path(), fast);
@@ -891,86 +913,109 @@ private slots:
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
         engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
-        engine.setInitialProperties({{QStringLiteral("width"), 1000}, {QStringLiteral("height"), 680}});
         engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
-        const auto type = [window](const QString &text) {
-            for (const QChar ch : text)
-                QTest::keyClick(window, ch.toLatin1());
-        };
-        const auto page = [window] { return window->property("page").toString(); };
-
-        // Setup: type, Enter, type, Enter.
-        QTRY_VERIFY(item(window, "newPasscode") && item(window, "newPasscode")->hasActiveFocus());
-        type(pass);
-        QTest::keyClick(window, Qt::Key_Return);
-        type(pass);
-        QTest::keyClick(window, Qt::Key_Return);
-        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
-
-        // Ctrl+N adds; other shortcuts wait while the sheet is open.
-        for (const char *name : {"one", "two", "three"}) {
-            QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-            QTRY_VERIFY(item(window, "otpUri") && item(window, "otpUri")->hasActiveFocus());
-            QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
-            QCOMPARE(page(), QStringLiteral("vault"));
-            item(window, "otpUri")->setProperty("text", QString(32, QLatin1Char(name[0] == 'o' ? 'A' : name[1] == 'w' ? 'B' : 'C')));
-            item(window, "keyName")->setProperty("text", QLatin1String(name));
-            QTest::keyClick(window, Qt::Key_Return);
-            QTRY_VERIFY(!window->property("sheetOpen").toBool());
-        }
-        const int count = c.accounts().size();
-        QCOMPARE(count, 3);
-
-        // Tab reaches the codes, arrows move between them, Enter copies, Delete asks first.
-        QTRY_COMPARE(items(window, "accountCard").size(), count);
-        const auto focused = [window] { return window->activeFocusItem() ? window->activeFocusItem()->objectName() : QString(); };
-        for (int i = 0; i < 12 && focused() != QLatin1String("accountCard"); ++i)
+        setUp(c);
+        QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/x:a?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
+        QTRY_VERIFY(item(window, "accountCard"));
+        const auto onCard = [window] { return window->activeFocusItem() == item(window, "accountCard"); };
+        for (int i = 0; i < 12 && !onCard(); ++i)
             QTest::keyClick(window, Qt::Key_Tab);
-        QCOMPARE(focused(), QStringLiteral("accountCard"));
-        QQuickItem *first = window->activeFocusItem();
-        QTest::keyClick(window, Qt::Key_Right);
-        QCOMPARE(focused(), QStringLiteral("accountCard"));
-        QVERIFY(window->activeFocusItem() != first);
-        QTest::keyClick(window, Qt::Key_Left);
-        QCOMPARE(window->activeFocusItem(), first);
+        QVERIFY(onCard());
         QGuiApplication::clipboard()->clear();
         QTest::keyClick(window, Qt::Key_Return);
         QCOMPARE(QGuiApplication::clipboard()->text().size(), 6);
-        QObject *confirm = window->findChild<QObject *>(QStringLiteral("confirm"));
         QTest::keyClick(window, Qt::Key_Delete);
-        QTRY_VERIFY(confirm->property("opened").toBool());
-        QTest::keyClick(window, Qt::Key_Return); // Cancel has the focus
-        QTRY_VERIFY(!confirm->property("visible").toBool());
-        QCOMPARE(c.accounts().size(), count);
-
-        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
-        QCOMPARE(page(), QStringLiteral("settings"));
-        window->setProperty("page", QStringLiteral("appearance"));
+        QTRY_VERIFY(item(window, "confirmQuestion"));
         QTest::keyClick(window, Qt::Key_Escape);
-        QCOMPARE(page(), QStringLiteral("settings"));
-        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
-        QCOMPARE(page(), QStringLiteral("vault"));
+        QTRY_VERIFY(!item(window, "confirmQuestion"));
+        QCOMPARE(c.accounts().size(), 1);
 
-        // Lock, even with a sheet open; then nothing but the passcode works.
-        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
-        QTRY_VERIFY(window->property("sheetOpen").toBool());
-        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
-        QCOMPARE(c.state(), QStringLiteral("locked"));
-        QVERIFY(!window->property("sheetOpen").toBool());
-        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
-        QCOMPARE(page(), QStringLiteral("vault"));
+        c.lock();
         QTRY_VERIFY(item(window, "passcode") && item(window, "passcode")->hasActiveFocus());
-        type(QStringLiteral("wrong1"));
+        for (const char ch : {'w','r','o','n','g','1'})
+            QTest::keyClick(window, ch);
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!c.busy() && c.attemptsLeft() == kWipeAfterFailures - 1);
         QTRY_VERIFY(item(window, "passcode")->hasActiveFocus()); // ready to type again
-        type(pass);
-        QTest::keyClick(window, Qt::Key_Return);
-        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
+    }
+
+    void connectShowsTheServerFirst_data()
+    {
+        QTest::addColumn<QString>("server");
+        QTest::addColumn<QString>("shown");  // empty: refused
+        QTest::addColumn<bool>("krotriApp");
+        QTest::newRow("Krotri") << QStringLiteral("https://id.krotri.app") << QStringLiteral("https://id.krotri.app") << true;
+        QTest::newRow("Krotri staging") << QStringLiteral("https://id.staging.krotri.app/") << QStringLiteral("https://id.staging.krotri.app") << true;
+        QTest::newRow("self-hosted") << QStringLiteral("https://ID.example.com:8443") << QStringLiteral("https://id.example.com:8443") << false;
+        QTest::newRow("look-alike suffix") << QStringLiteral("https://id.krotri.app.example.com") << QStringLiteral("https://id.krotri.app.example.com") << false;
+        QTest::newRow("look-alike prefix") << QStringLiteral("https://notkrotri.app") << QStringLiteral("https://notkrotri.app") << false;
+        QTest::newRow("look-alike letters") << QString::fromUtf8("https://id.kr\xd0\xbetri.app") << QStringLiteral("https://id.xn--krtri-kye.app") << false;
+        QTest::newRow("http") << QStringLiteral("http://id.example.com") << QString() << false;
+        QTest::newRow("http Krotri") << QStringLiteral("http://id.krotri.app") << QString() << false;
+        QTest::newRow("name in the address") << QStringLiteral("https://id.krotri.app@example.com") << QString() << false;
+        QTest::newRow("no server") << QString() << QString() << false;
+    }
+
+    // The real QML, both brands: any https server pairs, but only after its address was shown and
+    // confirmed. A refused code never gets that far.
+    void connectShowsTheServerFirst()
+    {
+        QFETCH(QString, server);
+        QFETCH(QString, shown);
+        QFETCH(bool, krotriApp);
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        setUp(c);
+        c.m_latestToken = QStringLiteral("https://push.example.net/up1");
+        window->setProperty("page", QStringLiteral("connect"));
+        QTRY_VERIFY(item(window, "pairCode"));
+        QCOMPARE(item(window, "connectSelfHosted") != nullptr, Controller::krotri());
+        const auto enter = [&] {
+            item(window, "pairCode")->setProperty("text", pairingCode(server));
+            QMetaObject::invokeMethod(item(window, "pairButton"), "clicked");
+        };
+        enter();
+        if (shown.isEmpty()) {
+            QCOMPARE(c.noticeKind(), QStringLiteral("danger"));
+            QVERIFY(!item(window, "confirmQuestion"));
+            c.pair(pairingCode(server)); // nor when asked directly
+            QCOMPARE(c.requests.size(), 0);
+            return;
+        }
+        QTRY_VERIFY(item(window, "confirmQuestion"));
+        const QString question = item(window, "confirmQuestion")->property("text").toString();
+        QVERIFY2(question.contains(QStringLiteral(" %1 as alice?").arg(shown)), qPrintable(question));
+        QCOMPARE(question.contains(QStringLiteral("Krotri Account")), Controller::krotri() && krotriApp);
+        QCOMPARE(question.contains(QStringLiteral("self-hosted")), Controller::krotri() && !krotriApp);
+        QCOMPARE(c.requests.size(), 0); // nothing sent before the answer
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item(window, "confirmQuestion"));
+        QCOMPARE(c.requests.size(), 0);
+
+        enter();
+        QTRY_VERIFY(item(window, "confirmVerb"));
+        QVERIFY(QMetaObject::invokeMethod(item(window, "confirmVerb"), "clicked"));
+        QCOMPARE(c.requests.size(), 1);
+        const FakeController::Request r = c.requests.at(0);
+        const QByteArray key = pairingKey(pairingToken), body = "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"u1\"}}";
+        const QString origin = originOf(server);
+        QCOMPARE(r.proof, pairingProof(key, origin, r.raw));
+        r.done(200, body, pairingReplyProof(key, origin, r.raw, body));
+        QCOMPARE(c.pairing().value(QStringLiteral("server")).toString(), origin);
+        QCOMPARE(window->property("page").toString(), QStringLiteral("settings"));
+        c.unpair();
+        QVERIFY2(c.notice().contains(origin) && !c.notice().contains(Controller::identityName()), qPrintable(c.notice()));
     }
 
     // The real QML: focus never lands on something scrolled out of sight.

@@ -8,5 +8,5 @@ Type=Application
 Categories=Utility;Security;
 Keywords=TOTP;2FA;OTP;MFA;authenticator;
 StartupNotify=true
-X-Purism-FormFactor=Workstation;Mobile;
-X-KDE-FormFactor=desktop;tablet;handset;
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactor=handset;

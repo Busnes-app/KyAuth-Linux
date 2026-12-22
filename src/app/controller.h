@@ -37,6 +37,7 @@ class Controller : public QObject {
     // Names and links of this brand build (cmake/brand.cmake). The Ky build has no legal pages.
     Q_PROPERTY(QString brandName READ brandName CONSTANT)
     Q_PROPERTY(QString identityName READ identityName CONSTANT)
+    Q_PROPERTY(bool krotri READ krotri CONSTANT)
     Q_PROPERTY(QString operatorLine READ operatorLine CONSTANT)
     Q_PROPERTY(QString eulaUrl READ eulaUrl CONSTANT)
     Q_PROPERTY(QString privacyUrl READ privacyUrl CONSTANT)
@@ -63,6 +64,7 @@ public:
     QString license() const;
     static QString brandName() { return QStringLiteral(KY_BRAND_NAME); }
     static QString identityName() { return QStringLiteral(KY_IDENTITY_NAME); }
+    static bool krotri() { return KY_BRAND_KROTRI; }
     static QString operatorLine() { return QStringLiteral(KY_OPERATOR_LINE); }
     static QString eulaUrl() { return QStringLiteral(KY_EULA_URL); }
     static QString privacyUrl() { return QStringLiteral(KY_PRIVACY_URL); }
@@ -76,6 +78,9 @@ public:
     Q_INVOKABLE bool addKey(const QString &name, const QString &key); // a typed Base32 setup key
     Q_INVOKABLE void removeAccount(const QString &id);
     Q_INVOKABLE void copyCode(const QString &id);
+    // Where a pairing code leads, for the user to confirm: server (its origin), username, and krotri
+    // when it is Krotri's own. Empty, with a notice, for a code pair() would refuse.
+    Q_INVOKABLE QVariantMap readPairing(const QString &code);
     Q_INVOKABLE void pair(const QString &code);
     Q_INVOKABLE void unpair();
     // `challengeId` is the request the screen showed; a replaced request is refused.

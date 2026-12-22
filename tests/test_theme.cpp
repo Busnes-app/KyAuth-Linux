@@ -109,11 +109,9 @@ private slots:
         QCOMPARE(light.accent.name(), QStringLiteral("#5b4482"));
         QCOMPARE(light.pressed.name(), QStringLiteral("#efeff0")); // color-mix(#ffffff 93%, #1b1e2b)
         QCOMPARE(dark.accent.name(), QStringLiteral("#baa6e3"));
-        QCOMPARE(dark.sidebarStart.name(), QStringLiteral("#232632"));
 #else
         QCOMPARE(light.accent.name(), QStringLiteral("#bf3f18"));
         QCOMPARE(dark.accent.name(), QStringLiteral("#f5865f"));
-        QCOMPARE(dark.sidebarStart.name(), QStringLiteral("#1f2b2e"));
 #endif
         QCOMPARE(light.danger.name(), QStringLiteral("#a8174e"));
         QCOMPARE(light.warning.name(), QStringLiteral("#7a5f00"));
@@ -123,7 +121,6 @@ private slots:
         QCOMPARE(half(QStringLiteral("keystone-pair"), true).bg.name(), QStringLiteral("#13141f"));
         QCOMPARE(half(QStringLiteral("damson-pair"), false).danger.name(), QStringLiteral("#bd2315"));
         QCOMPARE(half(QStringLiteral("damson-pair"), true).danger.name(), QStringLiteral("#ff9173"));
-        QCOMPARE(half(QStringLiteral("forest-pair"), true).sidebarEnd.name(), QStringLiteral("#223629"));
         QCOMPARE(half(QStringLiteral("forest-pair"), false).success.name(), QStringLiteral("#00737a"));
         QCOMPARE(half(QStringLiteral("forest-pair"), true).success.name(), QStringLiteral("#6ee0d0"));
         QCOMPARE(half(QStringLiteral("nord-pair"), true).danger.name(), QStringLiteral("#ecc4c8"));
@@ -168,8 +165,6 @@ private slots:
         for (const Half &h : halves()) {
             QVERIFY2(contrast(h.ink, h.bg) >= minContrast && contrast(h.ink, h.panel) >= minContrast, qPrintable(h.id));
             QVERIFY2(contrast(h.muted, h.bg) >= minContrast && contrast(h.muted, h.panel) >= minContrast, qPrintable(h.id));
-            for (const QColor &side : {h.sidebarStart, h.sidebarEnd})
-                QVERIFY2(contrast(h.ink, side) >= minContrast && contrast(h.muted, side) >= minContrast, qPrintable(h.id));
             QVERIFY2(contrast(h.accent, h.bg) >= minContrast, qPrintable(h.id)); // legal links
             QVERIFY2(contrast(h.accentInk, h.accent) >= minContrast, qPrintable(h.id));
             QVERIFY2(contrast(h.bg, h.danger) >= minContrast, qPrintable(h.id)); // destructive confirm button
