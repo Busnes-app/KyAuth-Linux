@@ -190,14 +190,61 @@ private slots:
     void registration()
     {
         QString err;
-        auto ok = parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"u9\"}}", QStringLiteral("u1"), &err);
-        QCOMPARE(ok->first, QStringLiteral("d1"));
-        QCOMPARE(ok->second, QStringLiteral("u9"));
-        QCOMPARE(parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\"}", QStringLiteral("u1"), &err)->second,
-                 QStringLiteral("u1"));
+        QCOMPARE(*parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"u1\"}}", QStringLiteral("u1"), &err),
+                 QStringLiteral("d1"));
+        QCOMPARE(*parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\"}", QStringLiteral("u1"), &err), QStringLiteral("d1"));
+        // The account is the code's own, whatever the server says.
+        for (const char *user : {"\"u9\"", "\"U1\"", "\"\"", "7", "null", "{\"userId\":\"u1\"}"}) {
+            err.clear();
+            QVERIFY2(!parseRegistration(200, QByteArray("{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":") + user + "}}",
+                                        QStringLiteral("u1"), &err), user);
+            QVERIFY(err.contains(QStringLiteral("different account")));
+        }
         QVERIFY(!parseRegistration(200, "{\"success\":false,\"deviceId\":\"d1\"}", QStringLiteral("u1"), &err));
         QVERIFY(!parseRegistration(400, "{\"error\":\"registration_failed\",\"error_description\":\"unsupported device platform\"}", {}, &err));
         QCOMPARE(err, QStringLiteral("unsupported device platform"));
+    }
+
+    // A code cannot dress up what the user reads before confirming.
+    void pairingAccountText()
+    {
+        QString err;
+        const auto code = [](const QString &id, const QString &name) {
+            return QString::fromUtf8(QJsonDocument(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("kyidentity_device_pairing")},
+                {QStringLiteral("serverUrl"), QStringLiteral("https://id.example.com")},
+                {QStringLiteral("pairingToken"), QStringLiteral("t")},
+                {QStringLiteral("userId"), id}, {QStringLiteral("username"), name}}).toJson());
+        };
+        const auto name = [&](const QString &raw) { return parsePairing(code(QStringLiteral("u1"), raw), 0, &err)->username; };
+        QCOMPARE(name(QStringLiteral("alice@example.com")), QStringLiteral("alice@example.com"));
+        QCOMPARE(name(QString::fromUtf8("Zo\xc3\xab")), QString::fromUtf8("Zo\xc3\xab"));
+        QCOMPARE(name(QString()), QString());
+        QCOMPARE(name(QStringLiteral("alice\n\nUser ID: u2")), QStringLiteral("alice User ID: u2"));
+        QCOMPARE(name(QStringLiteral("al") + QChar(0x202e) + QChar(0x200b) + QStringLiteral("ice") + QChar(0x2028)), QStringLiteral("alice"));
+        QCOMPARE(name(QString(300, QLatin1Char('a'))).size(), 100);
+
+        for (const QString &id : {QStringLiteral("0b0c7e0e-3d2f-4c39-9a57-0d8f5b2f6f11"), QStringLiteral("u-123"), QString(128, QLatin1Char('u'))})
+            QCOMPARE(parsePairing(code(id, {}), 0, &err)->userId, id);
+        for (const QString &id : {QStringLiteral("u1\nu2"), QStringLiteral("u1 u2"), QStringLiteral("u1") + QChar(0x200b),
+                                  QString::fromUtf8("\xd1\x83") + QLatin1Char('1'), QString(129, QLatin1Char('u'))}) {
+            QVERIFY2(!parsePairing(code(id, {}), 0, &err), qPrintable(id));
+            QVERIFY(err.contains(QStringLiteral("user ID")));
+        }
+    }
+
+    void shownOrigins()
+    {
+        QCOMPARE(shownOrigin(QStringLiteral("https://ID.example.com:8443/x")), QStringLiteral("https://id.example.com:8443"));
+        QCOMPARE(shownOrigin(QStringLiteral("https://[::1]:8443")), QStringLiteral("https://[::1]:8443"));
+        QCOMPARE(shownOrigin(QStringLiteral("nonsense")), QString());
+        QString host = QStringLiteral("id.krotri.app.");
+        while (host.size() < 230)
+            host += QStringLiteral("krotri-account.");
+        const QString s = shownOrigin(QStringLiteral("https://") + host + QStringLiteral("attacker.example:8443"));
+        QVERIFY(s.startsWith(QStringLiteral("https://") + QChar(0x2026)));
+        QVERIFY(s.endsWith(QStringLiteral(".attacker.example:8443")));
+        QVERIFY(!s.contains(QStringLiteral("krotri.app")) && s.size() < 125);
     }
 
     void decisions()

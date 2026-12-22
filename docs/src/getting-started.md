@@ -10,7 +10,7 @@ On Ubuntu Touch, install the arm64 click package from this project's releases. O
 2. In Krotri Account, open **Devices** and create a pairing code.
 3. In Krotri Auth, open **Settings**, then **Connect your account**.
 4. On Ubuntu Touch, scan the QR code. On Nura, copy its text using another QR app, choose **Enter code manually**, then **Paste and Pair**.
-5. Check the server and account that Krotri Auth shows, then choose **Connect**. Refuse a server you do not recognise.
+5. Check the server and user ID that Krotri Auth shows, then choose **Connect**. The name comes from the code and is not verified. Continue only with a code you made yourself, on a server you recognise.
 
 For a self-hosted Ky server, choose **Self-hosted Ky server** on the connect page and create the code under **Devices** on your own server. The code holds the server's address, which must be https.
 

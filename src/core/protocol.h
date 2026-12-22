@@ -13,8 +13,8 @@ struct PairingRequest {
     QString registrationUrl; // same origin as serverUrl
     QString pairingToken;
     QString pinCode;
-    QString userId;
-    QString username;
+    QString userId;          // the account: visible ASCII, what the server checks the code against
+    QString username;        // only what the code calls it; may be empty, never proven
 };
 
 struct PushCredential {
@@ -43,6 +43,8 @@ enum class Decision { Approved, Denied, Error };
 QString normalizeServerUrl(const QString &url);
 // scheme://host[:port], lowercase, default port dropped. "" when invalid.
 QString originOf(const QString &url);
+// The origin for people to read: ASCII host; an overlong one loses its start, never its end.
+QString shownOrigin(const QString &url);
 
 // QR text (JSON or kyidentity://native-pair link) to a request. Sets `error` on failure.
 std::optional<PairingRequest> parsePairing(const QString &text, qint64 nowSeconds, QString *error);
@@ -52,9 +54,8 @@ std::optional<PairingRequest> parsePairing(const QString &text, qint64 nowSecond
 QJsonObject registrationBody(const PairingRequest &req, const QString &deviceName,
                              const QString &deviceIdentifier, const QByteArray &spki,
                              const PushCredential &push);
-// Returns deviceId and userId on success, else sets `error`.
-std::optional<std::pair<QString, QString>> parseRegistration(int status, const QByteArray &body,
-                                                             const QString &fallbackUserId, QString *error);
+// Returns the deviceId on success, else sets `error`. A reply for anyone but `userId` is refused.
+std::optional<QString> parseRegistration(int status, const QByteArray &body, const QString &userId, QString *error);
 
 // KyAuth pairing proof v1, QR pairing only. The key is HMAC-SHA256(token, "kyidentity-pair-key/1"),
 // never SHA-256(token): that is the server's stored token_hash.

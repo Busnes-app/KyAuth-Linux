@@ -34,6 +34,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         check(pairing->serverUrl.startsWith(QLatin1String("https://")));
         const QString origin = ky::originOf(pairing->serverUrl);
         check(!origin.isEmpty() && ky::originOf(pairing->registrationUrl) == origin);
+        // Both are read by the user before confirming: one line each, and an account is always named.
+        check(!pairing->userId.isEmpty() && pairing->userId.size() <= 128 && pairing->username.size() <= 100);
+        for (const QChar c : pairing->userId + pairing->username)
+            check(c.category() != QChar::Other_Control && c.category() != QChar::Other_Format);
+        check(!ky::shownOrigin(pairing->serverUrl).isEmpty());
     } else {
         check(!error.isEmpty());
     }

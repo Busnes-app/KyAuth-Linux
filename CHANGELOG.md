@@ -2,7 +2,7 @@
 
 ## 0.6.1 — pending
 
-- Connecting shows the server and account in the pairing code and sends nothing until you confirm. Krotri Auth offers Krotri Account first, then a self-hosted Ky server; both brands pair with any https server, as before. Messages about a self-hosted server no longer call it Krotri Account.
+- Connecting shows the server and user ID in the pairing code and sends nothing until you confirm. The user ID shown is the one that is saved, and the name in the code is marked as not verified. Krotri Auth offers Krotri Account first, then a self-hosted Ky server; both brands pair with any https server, as before. Messages about a self-hosted server no longer call it Krotri Account.
 - On its side, the phone shows its tabs at the left. Dialogs scroll when the screen is short, and the focused field scrolls into view above an on-screen keyboard. Controls show keyboard focus and are at least 44 px.
 - Build-time brand: `-DKY_BRAND=krotri` (default) is Krotri Auth with the new Heather theme; `-DKY_BRAND=ky` is KyAuth with Busnes. IDs and stored data do not change with it. CMake 3.19 is now required.
 - Themes follow ky-ui 0.22.0: Keystone and Damson join Matter, Forest and Nord; Ocean and Ky are retired. A saved retired theme becomes the build's default following the system. In Krotri Auth, Heather replaces Busnes; a saved Busnes keeps its light or dark choice.

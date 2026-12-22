@@ -63,15 +63,23 @@ ApplicationWindow {
                        : controller.state === "locked" ? lockPage : mainPage
     }
 
+    // The user ID is what gets paired. The name is only the code's word for it, so it comes last.
+    function accountLines(account) {
+        return qsTr("User ID: %1").arg(account.userId)
+             + (account.username ? "\n" + qsTr("Name in the code, not verified: %1").arg(account.username) : "")
+    }
+
     // Shows where a pasted or scanned pairing code leads, and connects only once that is confirmed.
     function askToPair(code) {
         const to = controller.readPairing(code)
         if (to.server === undefined)
             return // the notice says why
-        confirmation.ask((to.krotri ? qsTr("Connect to your %1 at %2 as %3?").arg(controller.identityName)
-                        : controller.krotri ? qsTr("Connect to the self-hosted server %1 as %2? Continue only if you trust this server.")
-                                            : qsTr("Connect to %1 as %2? Continue only if you trust this server."))
-                             .arg(to.server).arg(to.username || qsTr("unknown user")),
+        const question = to.krotri ? qsTr("Connect to your %1 at %2?").arg(controller.identityName).arg(to.server)
+                       : controller.krotri ? qsTr("Connect to the self-hosted server %1?").arg(to.server)
+                                           : qsTr("Connect to %1?").arg(to.server)
+        confirmation.ask(question + "\n\n" + accountLines(to) + "\n\n"
+                         + (to.krotri ? qsTr("Continue only if you made this code yourself.")
+                                      : qsTr("Continue only if you trust this server and made this code yourself.")),
                          qsTr("Connect"), function () { controller.pair(code) }, true)
     }
 
@@ -588,7 +596,8 @@ ApplicationWindow {
         property string verb
         property var action
         property bool safe
-        function ask(q, v, a, s) { question = q; verb = v; action = a; safe = s === true; confirm.open() }
+        // The first question stays until it is answered: nothing changes under the user's finger.
+        function ask(q, v, a, s) { if (confirm.visible) return; question = q; verb = v; action = a; safe = s === true; confirm.open() }
     }
 
     Sheet {
@@ -1027,9 +1036,9 @@ ApplicationWindow {
                             Item { Layout.fillWidth: true }
                         }
                         Body {
+                            objectName: "pairedAs"
                             text: controller.pairing.server !== undefined
-                                  ? qsTr("Paired with %1 as %2.").arg(controller.pairing.server)
-                                                                 .arg(controller.pairing.username || qsTr("unknown user"))
+                                  ? qsTr("Paired with %1.").arg(controller.pairing.server) + "\n" + win.accountLines(controller.pairing)
                                   : controller.krotri
                                   ? qsTr("Approve sign-ins on this phone with number matching, for %1 or a self-hosted Ky server.").arg(controller.identityName)
                                   : qsTr("Approve %1 sign-ins on this phone with number matching.").arg(controller.identityName)

@@ -36,6 +36,24 @@ QString field(const QJsonObject &o, const char *key)
     return v.isString() ? v.toString().trimmed() : QString();
 }
 
+// Text from a code, for one line on screen: no line breaks, no invisible or direction-changing characters.
+QString displayName(const QString &raw)
+{
+    QString s;
+    for (const QChar c : raw.simplified())
+        if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format)
+            s += c;
+    s = s.trimmed();
+    return s.size() > 100 ? s.left(99) + QChar(0x2026) : s;
+}
+
+// Shown and signed as it is, so it has to look like what it is.
+bool acceptableUserId(const QString &id)
+{
+    static const QRegularExpression visibleAscii(QStringLiteral("\\A[!-~]{1,128}\\z"));
+    return visibleAscii.match(id).hasMatch();
+}
+
 std::optional<QByteArray> joinFields(const QStringList &fields)
 {
     for (const QString &f : fields)
@@ -137,8 +155,13 @@ std::optional<PairingRequest> parsePairing(const QString &text, qint64 nowSecond
         }
         r.registrationUrl = reg.toString(QUrl::FullyEncoded);
     }
+    r.username = displayName(r.username);
     if (r.userId.isEmpty() || (r.pairingToken.isEmpty() && r.pinCode.isEmpty())) {
         *error = QStringLiteral("The pairing code is incomplete.");
+        return std::nullopt;
+    }
+    if (!acceptableUserId(r.userId)) {
+        *error = QStringLiteral("The pairing code's user ID is not valid.");
         return std::nullopt;
     }
     if (expiresAt != 0 && expiresAt <= nowSeconds) {
@@ -193,8 +216,18 @@ bool pairingReplyVerified(const QByteArray &key, const QString &origin, const QB
     return header.size() == want.size() && CRYPTO_memcmp(header.constData(), want.constData(), size_t(want.size())) == 0;
 }
 
-std::optional<std::pair<QString, QString>> parseRegistration(int status, const QByteArray &body,
-                                                             const QString &fallbackUserId, QString *error)
+QString shownOrigin(const QString &url)
+{
+    const QUrl u(originOf(url));
+    if (u.host().isEmpty())
+        return {};
+    // Encoded: a look-alike international name shows as xn--.
+    const QString s = u.toString(QUrl::FullyEncoded);
+    const int scheme = int(u.scheme().size()) + 3, kept = 110;
+    return s.size() - scheme <= kept ? s : s.left(scheme) + QChar(0x2026) + s.right(kept);
+}
+
+std::optional<QString> parseRegistration(int status, const QByteArray &body, const QString &userId, QString *error)
 {
     const QJsonObject o = QJsonDocument::fromJson(body).object();
     const QString deviceId = field(o, "deviceId");
@@ -202,14 +235,13 @@ std::optional<std::pair<QString, QString>> parseRegistration(int status, const Q
         *error = serverError(status, body);
         return std::nullopt;
     }
-    QString userId = field(o.value(QStringLiteral("device")).toObject(), "userId");
-    if (userId.isEmpty())
-        userId = fallbackUserId;
-    if (userId.isEmpty()) {
-        *error = QStringLiteral("The server did not say which account this device belongs to.");
+    // A server that names no user means the one it was asked for.
+    const QJsonValue paired = o.value(QStringLiteral("device")).toObject().value(QStringLiteral("userId"));
+    if (!paired.isUndefined() && paired.toString() != userId) {
+        *error = QStringLiteral("The server answered for a different account than the pairing code.");
         return std::nullopt;
     }
-    return std::make_pair(deviceId, userId);
+    return deviceId;
 }
 
 std::optional<Challenge> parseChallenge(const QByteArray &json, const QString &deviceId,

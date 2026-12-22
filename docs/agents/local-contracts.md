@@ -72,8 +72,13 @@
 - Servers (owner, 2026-12-22): both brands pair with any valid https server; the Krotri build must
   not refuse self-hosted Ky servers. Its connect page offers Krotri Account first, then a self-hosted
   Ky server, which only changes the instructions. `askToPair` shows the code's own origin
-  (`Controller::readPairing`, ASCII host) and account, and `pair()` runs only once confirmed. Call a
-  server Krotri Account only when its host ends in `.krotri.app`; otherwise name its origin.
+  (`Controller::readPairing`, ASCII host; `shownOrigin` shortens a long one from the start, never the
+  end) and account, and `pair()` runs only once confirmed. A second code does not replace an open
+  question. Call a server Krotri Account only when its host ends in `.krotri.app`; otherwise name its
+  origin.
+- The account is the user ID. It is what the question shows, what is stored, and what the server's
+  reply must name (`parseRegistration`). The username is only the code's word: show it through
+  `displayName` and call it not verified, because no server reply carries it.
 - Look (`src/app/theme.cpp`, ky-ui 0.22.0): six light/dark pairs per brand (Heather for krotri or
   Busnes for ky, then Matter, Keystone, Forest, Damson, Nord), the brand's own by default, plus
   System (default), Light or Dark. The choice lives in `theme.ini` in the config dir, never in

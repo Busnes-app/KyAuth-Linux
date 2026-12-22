@@ -78,8 +78,9 @@ public:
     Q_INVOKABLE bool addKey(const QString &name, const QString &key); // a typed Base32 setup key
     Q_INVOKABLE void removeAccount(const QString &id);
     Q_INVOKABLE void copyCode(const QString &id);
-    // Where a pairing code leads, for the user to confirm: server (its origin), username, and krotri
-    // when it is Krotri's own. Empty, with a notice, for a code pair() would refuse.
+    // Where a pairing code leads, for the user to confirm: server (its origin), userId, username
+    // (the code's word only), and krotri when it is Krotri's own. Empty while locked, and for a code
+    // pair() would refuse (with a notice).
     Q_INVOKABLE QVariantMap readPairing(const QString &code);
     Q_INVOKABLE void pair(const QString &code);
     Q_INVOKABLE void unpair();

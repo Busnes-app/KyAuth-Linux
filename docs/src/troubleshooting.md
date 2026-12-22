@@ -4,6 +4,7 @@
 - **No camera scanner:** Qt 6 builds do not have the Qt 5 QZXing camera filter. Paste the pairing text instead.
 - **Pairing expired:** create a new code in Krotri Account or on your own server and retry within 90 seconds.
 - **Server address refused:** the server in a pairing code must use https.
+- **The server answered for a different account:** nothing was saved. Create a new code yourself, signed in to your own account.
 - **Codes rejected:** check the phone's clock and the account's TOTP settings before deleting anything.
 - **Forgotten passphrase:** stop guessing. Five consecutive wrong passcodes erase local data. Recover access through the enrolled services and Krotri Account.
 

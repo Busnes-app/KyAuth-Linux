@@ -64,7 +64,8 @@ or tailnet needs `KYIDENTITY_ALLOW_PRIVATE_CALLBACKS=true` on the server.
 2. In Krotri Auth, open Settings, then Connect your account.
 3. On Ubuntu Touch, tap Scan QR code. On Nura, scan the code with a QR app such as
    Megapixels, copy the text, tap Enter code manually, then Paste and Pair.
-4. Check the server and account shown, then choose Connect. Nothing is sent before that.
+4. Check the server and user ID shown, then choose Connect. Nothing is sent before that. The name
+   comes from the code and is not verified, so continue only with a code you made yourself.
 
 Krotri Auth scans with QZXing, which Ubuntu Touch ships; the click build requires it. Qt 6 builds
 have no scanner, because QZXing's camera filter is Qt 5 only.

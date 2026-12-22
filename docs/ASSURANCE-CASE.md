@@ -65,7 +65,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
    | Request | Device-signed | Attacker gains |
    |---|---|---|
    | QR pairing (`register`) | No, but HMAC-bound to the QR token both ways: the token never crosses the wire, the request proof covers origin and exact body, the reply proof covers origin, request hash and exact reply (`pairingProof`, `pairingReplyVerified`, `src/core/protocol.cpp`) | Block pairing. Nothing saved from an unproven reply |
-   | PIN pairing (`register`) | No: it enrols the key | Its own key enrolled, or the PIN spent; forged `deviceId`/`userId`. Trust on first use |
+   | PIN pairing (`register`) | No: it enrols the key | Its own key enrolled, or the PIN spent; forged `deviceId`. A reply for another `userId` is refused. Trust on first use |
    | MFA answer (`/api/mfa/push/respond`) | Yes: origin, user, device, challenge, purpose, expiry, decision, digits | Block or delay an answer, show a false result. Never an approval |
    | Push-token update (`push-token`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The push endpoint and RFC 8291 keys it carries |
 
@@ -117,6 +117,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 | Weak TLS keys, certificates or exchange parameters | OpenSSL >=3 runtime, TLS >=1.2 and level 2 before dispatch; literal certificate floors (RSA/DH >=2048, EC >=224), filtered explicit anchors, pre-data peer-chain check, CA/name/time checks | `tlsCertificateKeyAllowed`, `Controller::request`, `src/app/main.cpp`; real TLS connections in `tests/test_tls.cpp` |
 | Oversized replies | A reply over 64 KiB is aborted while it arrives; every request ends within 30 s | `Controller::request`; `tests/test_tls.cpp` |
 | Invalid curve points | Every peer public key is checked to be on P-256 before use | `loadP256` (`EVP_PKEY_public_check`) |
+| Pairing with another account than the one shown | The question shows the user ID that is stored; a reply naming another one is refused before anything is saved | `Controller::readPairing`, `parseRegistration`; `tests/test_controller.cpp`, `tests/test_protocol.cpp` |
 | Injection into the UI | Server-supplied text is shown as `Text.PlainText` | `qml/Main.qml` |
 | Spoofed D-Bus callbacks | Token match, `calledFromDBus()`, sender must own the distributor's name | `UnifiedPush`, `src/app/unifiedpush.cpp` |
 | Clipboard leak | A copied code is cleared after 30 s if it is still there | `src/app/controller.cpp` |
@@ -138,12 +139,14 @@ affected by SHA-1's collision weakness.
   out of band. A 6-digit PIN is too small to key a MAC (brute-forced offline), so only QR pairing
   carries the pairing proof. QR pairing holds only against a KyIdentity release with pairing
   proof; an older server refuses it.
+- **The name in a pairing code is not verified.** No server reply confirms it. The app shows the user
+  ID it stores beside the name, says so, and asks the user to continue only with a code they made.
 - **The click package is unsigned** (it carries only build provenance), and no release is published yet
   ([VERIFYING-RELEASES.md](VERIFYING-RELEASES.md)).
 - Dynamic memory-error checking covers only the scanned/pasted-code parsers: CI fuzzes
   `parsePairing` and `parseOtpauth` under ASan and UBSan for a minute on every pull request
   (`fuzz/`). The rest of the C++ core runs without sanitizers.
-  CodeQL static analysis runs on every push and pull request (`.github/workflows/codeql.yml`). No independent security audit has taken place.
+  CodeQL static analysis runs on pushes to `master` and on every pull request, whatever its base (`.github/workflows/codeql.yml`). No independent security audit has taken place.
 
 ## Evidence
 

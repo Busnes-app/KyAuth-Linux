@@ -113,14 +113,54 @@ class TestController : public QObject {
     static QQuickItem *item(QQuickWindow *window, const char *name) { return items(window, name).value(0); }
 
     const QString pairingToken = QStringLiteral("00112233445566778899aabbccddeeff0011223344556677");
-    QString pairingCode(const QString &server) const
+    QString pairingCode(const QString &server, const QString &userId = QStringLiteral("u1"),
+                        const QString &username = QStringLiteral("alice")) const
     {
         return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("kyidentity_device_pairing")},
                                                            {QStringLiteral("serverUrl"), server},
                                                            {QStringLiteral("pairingToken"), pairingToken},
-                                                           {QStringLiteral("userId"), QStringLiteral("u1")},
-                                                           {QStringLiteral("username"), QStringLiteral("alice")}}).toJson());
+                                                           {QStringLiteral("userId"), userId},
+                                                           {QStringLiteral("username"), username}}).toJson());
     }
+
+    // The app on its connect page, unlocked and ready to pair.
+    struct ConnectPage {
+        QTemporaryDir dir;
+        FakeController c;
+        Theme theme;
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = nullptr;
+
+        ConnectPage(TestController &t, const QSize &size = QSize(360, 720))
+            : c(dir.path(), t.fast), theme(dir.filePath(QStringLiteral("theme.ini")))
+        {
+            engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+            engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+            engine.setInitialProperties({{QStringLiteral("width"), size.width()}, {QStringLiteral("height"), size.height()}});
+            engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+            window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            t.setUp(c);
+            c.m_latestToken = QStringLiteral("https://push.example.net/up1");
+            window->setProperty("page", QStringLiteral("connect"));
+        }
+        // What the scanner and the Pair button both call.
+        void arrives(const QString &code) { QMetaObject::invokeMethod(window, "askToPair", Q_ARG(QVariant, code)); }
+        QString question() const
+        {
+            QQuickItem *q = item(window, "confirmQuestion");
+            return q ? q->property("text").toString() : QString();
+        }
+        bool confirm() { return QMetaObject::invokeMethod(item(window, "confirmVerb"), "clicked"); }
+        QByteArray files() const // the vault and the state, as stored
+        {
+            QByteArray all;
+            for (const char *name : {"/vault.json", "/state.json"}) {
+                QFile f(dir.path() + QLatin1String(name));
+                all += f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("none");
+            }
+            return all;
+        }
+    };
 
     static bool readOnly(const QString &dir, bool on)
     {
@@ -995,7 +1035,8 @@ private slots:
         }
         QTRY_VERIFY(item(window, "confirmQuestion"));
         const QString question = item(window, "confirmQuestion")->property("text").toString();
-        QVERIFY2(question.contains(QStringLiteral(" %1 as alice?").arg(shown)), qPrintable(question));
+        QVERIFY2(question.contains(QStringLiteral(" %1?\n").arg(shown)), qPrintable(question));
+        QVERIFY2(question.contains(QStringLiteral("\nUser ID: u1\nName in the code, not verified: alice\n")), qPrintable(question));
         QCOMPARE(question.contains(QStringLiteral("Krotri Account")), Controller::krotri() && krotriApp);
         QCOMPARE(question.contains(QStringLiteral("self-hosted")), Controller::krotri() && !krotriApp);
         QCOMPARE(c.requests.size(), 0); // nothing sent before the answer
@@ -1016,6 +1057,183 @@ private slots:
         QCOMPARE(window->property("page").toString(), QStringLiteral("settings"));
         c.unpair();
         QVERIFY2(c.notice().contains(origin) && !c.notice().contains(Controller::identityName()), qPrintable(c.notice()));
+    }
+
+    // The account the user confirmed is the one stored; until then nothing changes.
+    void confirmedAccountIsTheStoredOne_data()
+    {
+        QTest::addColumn<QString>("username");
+        QTest::addColumn<QString>("line"); // empty: the code names nobody
+        QTest::newRow("named") << QStringLiteral("alice") << QStringLiteral("Name in the code, not verified: alice");
+        QTest::newRow("no name") << QString() << QString();
+        QTest::newRow("name posing as the ID") << QStringLiteral("alice\nUser ID: u1")
+                                               << QStringLiteral("Name in the code, not verified: alice User ID: u1");
+        QTest::newRow("name with a placeholder") << QStringLiteral("%1 %2") << QStringLiteral("Name in the code, not verified: %1 %2");
+    }
+    void confirmedAccountIsTheStoredOne()
+    {
+        QFETCH(QString, username);
+        QFETCH(QString, line);
+        ConnectPage p(*this);
+        const QJsonObject data = p.c.m_vault->data;
+        const QByteArray files = p.files();
+        const QString id = QStringLiteral("5f0c7e0e-3d2f-4c39-9a57-0d8f5b2f6f11");
+        const QString account = QStringLiteral("User ID: ") + id + (line.isEmpty() ? QString() : QLatin1Char('\n') + line);
+
+        p.arrives(pairingCode(server, id, username));
+        QTRY_VERIFY(!p.question().isEmpty());
+        QVERIFY2(p.question().contains(QStringLiteral("\n\n") + account + QStringLiteral("\n\n")), qPrintable(p.question()));
+        QVERIFY(!p.question().contains(QStringLiteral("unknown")));
+        QTest::qWait(1100); // past a tick
+        QCOMPARE(p.c.requests.size(), 0);
+        QCOMPARE(p.c.m_vault->data, data);
+        QCOMPARE(p.files(), files);
+        QTest::keyClick(p.window, Qt::Key_Escape);
+        QTRY_VERIFY(p.question().isEmpty());
+        QCOMPARE(p.files(), files);
+
+        p.arrives(pairingCode(server, id, username));
+        QTRY_VERIFY(!p.question().isEmpty());
+        QVERIFY(p.confirm());
+        QCOMPARE(p.c.requests.size(), 1);
+        QCOMPARE(p.files(), files); // nor before the server has answered
+        const FakeController::Request r = p.c.requests.at(0);
+        QCOMPARE(r.body.value(QStringLiteral("userId")).toString(), id);
+        const QByteArray key = pairingKey(pairingToken);
+        const QByteArray body = "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"" + id.toLatin1() + "\"}}";
+        r.done(200, body, pairingReplyProof(key, server, r.raw, body));
+        QCOMPARE(p.c.m_vault->data.value(QStringLiteral("pairing")).toObject().value(QStringLiteral("userId")).toString(), id);
+        QTRY_VERIFY(item(p.window, "pairedAs"));
+        QCOMPARE(item(p.window, "pairedAs")->property("text").toString(),
+                 QStringLiteral("Paired with %1.\n").arg(server) + account);
+    }
+
+    // A reply for another account stores nothing, however well it is proven.
+    void otherAccountIsRefused_data()
+    {
+        QTest::addColumn<bool>("pin");
+        QTest::addColumn<QByteArray>("user");
+        QTest::newRow("QR") << false << QByteArray("\"u2\"");
+        QTest::newRow("PIN") << true << QByteArray("\"u2\"");
+        QTest::newRow("not text") << false << QByteArray("2");
+    }
+    void otherAccountIsRefused()
+    {
+        QFETCH(bool, pin);
+        QFETCH(QByteArray, user);
+        ConnectPage p(*this);
+        const QJsonObject data = p.c.m_vault->data;
+        const QByteArray files = p.files();
+        p.c.pair(pin ? QStringLiteral("kyidentity://native-pair?srv=https%3A%2F%2Fid.example.com&pin=123456&uid=u1&user=alice")
+                     : pairingCode(server));
+        QCOMPARE(p.c.requests.size(), 1);
+        const FakeController::Request r = p.c.requests.at(0);
+        const QByteArray body = "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":" + user + "}}";
+        r.done(200, body, pin ? QByteArray() : pairingReplyProof(pairingKey(pairingToken), server, r.raw, body));
+        QCOMPARE(p.c.noticeKind(), QStringLiteral("danger"));
+        QVERIFY2(p.c.notice().contains(QStringLiteral("different account")), qPrintable(p.c.notice()));
+        QVERIFY(p.c.pairing().isEmpty());
+        QCOMPARE(p.c.m_vault->data, data);
+        QCOMPARE(p.files(), files);
+        QVERIFY(!p.c.busy());
+    }
+
+    // A second code never changes the question on screen, nor what Connect does.
+    void secondCodeWaits()
+    {
+        ConnectPage p(*this);
+        p.arrives(pairingCode(server));
+        QTRY_VERIFY(!p.question().isEmpty());
+        const QString first = p.question();
+        p.arrives(pairingCode(QStringLiteral("https://other.example.net"), QStringLiteral("u2"), QStringLiteral("alice")));
+        QTest::qWait(60);
+        QCOMPARE(p.question(), first);
+        QVERIFY(p.confirm());
+        QCOMPARE(p.c.requests.size(), 1);
+        QVERIFY(p.c.requests.at(0).url.startsWith(server));
+        QCOMPARE(p.c.requests.at(0).body.value(QStringLiteral("userId")).toString(), QStringLiteral("u1"));
+    }
+
+    // Leaving the app or locking it drops the question; coming back neither asks nor pairs.
+    void questionEndsWithTheSession_data()
+    {
+        QTest::addColumn<bool>("suspended");
+        QTest::newRow("locked") << false;
+        QTest::newRow("suspended") << true;
+    }
+    void questionEndsWithTheSession()
+    {
+        QFETCH(bool, suspended);
+        ConnectPage p(*this);
+        const QJsonObject data = p.c.m_vault->data;
+        const QByteArray files = p.files();
+        p.arrives(pairingCode(server));
+        QTRY_VERIFY(!p.question().isEmpty());
+        if (suspended)
+            emit qGuiApp->applicationStateChanged(Qt::ApplicationSuspended);
+        else
+            p.c.lock();
+        QCOMPARE(p.c.state(), QStringLiteral("locked"));
+        QTRY_VERIFY(p.question().isEmpty());
+        if (suspended)
+            emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+        p.arrives(pairingCode(server)); // a code that arrives while locked
+        QTest::qWait(60);
+        QVERIFY(p.question().isEmpty());
+        QCOMPARE(p.c.requests.size(), 0);
+        QCOMPARE(p.files(), files); // before unlocking, which counts the attempt
+        p.c.unlock(pass);
+        QTRY_COMPARE(p.c.state(), QStringLiteral("unlocked"));
+        QTest::qWait(60);
+        QVERIFY(p.question().isEmpty());
+        QCOMPARE(p.c.requests.size(), 0);
+        QCOMPARE(p.c.m_vault->data, data);
+    }
+
+    // However long the host, its end, which says whose it is, is on screen when the question opens.
+    void longHostShowsItsEnd_data()
+    {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("phone") << QSize(360, 720);
+        QTest::newRow("keyboard up") << QSize(360, 430);
+        QTest::newRow("on its side") << QSize(720, 360);
+    }
+    void longHostShowsItsEnd()
+    {
+        QFETCH(QSize, size);
+        const QString end = QString(63, QLatin1Char('b')) + QStringLiteral(".co.example");
+        QString host = QStringLiteral("id.krotri.app.");
+        while (host.size() + end.size() < 238)
+            host += QStringLiteral("krotri-account.");
+        host += end;
+        QVERIFY(host.size() > 235 && host.size() <= 253);
+        ConnectPage p(*this, size);
+        p.arrives(pairingCode(QStringLiteral("https://") + host + QStringLiteral(":8443"),
+                              QStringLiteral("5f0c7e0e-3d2f-4c39-9a57-0d8f5b2f6f11"), QString(100, QLatin1Char('n'))));
+        QTRY_VERIFY(!p.question().isEmpty());
+        QTest::qWait(100);
+        QVERIFY2(p.question().contains(end + QStringLiteral(":8443?\n")), qPrintable(p.question()));
+        QVERIFY2(!p.question().contains(QStringLiteral("id.krotri.app")), qPrintable(p.question()));
+
+        QQuickItem *q = item(p.window, "confirmQuestion");
+        QVERIFY(!q->property("truncated").toBool());
+        // The same words in the same width, up to the end of the host, tell where that end sits.
+        const QString upToEnd = p.question().left(p.question().indexOf(end) + end.size());
+        const QString whole = p.question();
+        q->setProperty("text", upToEnd);
+        const qreal endY = q->property("contentHeight").toReal();
+        QVERIFY(q->property("contentWidth").toReal() <= q->width() + 0.5);
+        q->setProperty("text", whole);
+        QTest::qWait(60);
+        const auto y = [&](qreal inside) { return q->mapToScene(QPointF(0, inside)).y(); };
+        QVERIFY2(y(0) >= 0 && y(endY) <= p.window->height() - 12, qPrintable(QStringLiteral("%1 to %2").arg(y(0)).arg(y(endY))));
+        if (size.height() == 720) { // and still there next to the button that accepts it
+            QQuickItem *verb = item(p.window, "confirmVerb");
+            QVERIFY(verb->mapToScene(QPointF(0, verb->height())).y() <= p.window->height());
+        }
+        const QString captures = qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR");
+        if (!captures.isEmpty())
+            QVERIFY(p.window->grabWindow().save(QStringLiteral("%1/longhost-%2x%3.png").arg(captures).arg(size.width()).arg(size.height())));
     }
 
     // The real QML: focus never lands on something scrolled out of sight.
