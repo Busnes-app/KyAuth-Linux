@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QSslConfiguration>
 #include <QTemporaryDir>
@@ -74,7 +75,7 @@ void runSmokeTest(Controller &c, Theme &theme, QGuiApplication &app, QObject *ro
                     theme.setPair(pair.toMap().value(QStringLiteral("id")).toString());
                     theme.setMode(QLatin1String(mode));
                 }
-            theme.setPair(QStringLiteral("heather-pair"));
+            theme.setPair(QStringLiteral(KY_DEFAULT_PAIR));
             theme.setMode(QStringLiteral("system"));
         });
         QTimer::singleShot(2400, &app, [&c, &app, item] {
@@ -158,6 +159,10 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("controller"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    // A desktop screen gets the wide layout; a phone's window manager fills the screen anyway.
+    const QSize room = app.primaryScreen() ? app.primaryScreen()->availableSize() : QSize();
+    if (room.width() >= 1100 && room.height() >= 700)
+        engine.setInitialProperties({{QStringLiteral("width"), 1000}, {QStringLiteral("height"), 680}});
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;

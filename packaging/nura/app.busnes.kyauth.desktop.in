@@ -1,11 +1,12 @@
 [Desktop Entry]
-Name=Krotri Auth
-Comment=Authenticator codes and Krotri Account sign-in approvals
+Name=@KY_BRAND_NAME@
+Comment=Authenticator codes and @KY_IDENTITY_NAME@ sign-in approvals
 Exec=kyauth
 Icon=app.busnes.kyauth
 Terminal=false
 Type=Application
 Categories=Utility;Security;
+Keywords=TOTP;2FA;OTP;MFA;authenticator;
 StartupNotify=true
 X-Purism-FormFactor=Workstation;Mobile;
 X-KDE-FormFactor=desktop;tablet;handset;

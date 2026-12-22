@@ -15,7 +15,7 @@ install updates from the repository like a remote install does.
 
 1. Bump `project(kyauth VERSION …)` in `CMakeLists.txt`.
 2. Add a `<release version="…" date="…"/>` at the top of `<releases>` in
-   `packaging/nura/app.busnes.kyauth.metainfo.xml`.
+   `packaging/nura/app.busnes.kyauth.metainfo.xml.in`.
 3. Merge, then tag: `git tag v<version> && git push origin v<version>`.
 
 The workflow refuses a tag that does not match both, before anything is published: the

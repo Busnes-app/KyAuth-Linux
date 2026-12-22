@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 using namespace ky;
+using ky::theme::half;
 
 // Answers requests from the test instead of the network.
 class FakeController : public Controller {
@@ -93,6 +94,23 @@ class TestController : public QObject {
         return webPushEncrypt(b64(k.value(QStringLiteral("pub"))), b64(c.m_vault->data.value(QStringLiteral("pushAuth"))),
                               QJsonDocument(msg).toJson(QJsonDocument::Compact));
     }
+
+    // Visible items by name. A sheet's items hang off the window's overlay, which is in the tree too.
+    static QList<QQuickItem *> items(QQuickWindow *window, const char *name)
+    {
+        QList<QQuickItem *> found;
+        const std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            if (!i->isVisible())
+                return;
+            if (i->objectName() == QLatin1String(name))
+                found << i;
+            for (QQuickItem *child : i->childItems())
+                walk(child);
+        };
+        walk(window->contentItem());
+        return found;
+    }
+    static QQuickItem *item(QQuickWindow *window, const char *name) { return items(window, name).value(0); }
 
     static bool readOnly(const QString &dir, bool on)
     {
@@ -179,6 +197,7 @@ private slots:
     void initTestCase()
     {
         QQuickStyle::setStyle(QLatin1String(QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) ? "Basic" : "Default"));
+        ky::theme::loadBundledFonts(); // sizes and captures as the app draws them
     }
 
     // The real QML: a number typed for one request must not approve its replacement.
@@ -279,7 +298,7 @@ private slots:
         setUp(c);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(window);
-        QCOMPARE(window->property("bg").value<QColor>(), QColor(QStringLiteral("#f3f4f7")));
+        QCOMPARE(window->property("bg").value<QColor>(), half(QStringLiteral(KY_DEFAULT_PAIR), false).bg);
         std::function<QQuickItem *(QQuickItem *, const QString &)> findItem;
         findItem = [&findItem](QQuickItem *item, const QString &name) -> QQuickItem * {
             if (item->objectName() == name)
@@ -292,7 +311,7 @@ private slots:
         window->setProperty("page", QStringLiteral("settings"));
         QQuickItem *connect = nullptr;
         QTRY_VERIFY((connect = findItem(window->contentItem(), QStringLiteral("connectButton"))));
-        // A filled button's label is the half's on-accent colour (white on Heather Light).
+        // A filled button's label is the half's on-accent colour (white on both brands' light half).
         QCOMPARE(connect->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  QColor(QStringLiteral("#ffffff")));
         window->setProperty("page", QStringLiteral("appearance"));
@@ -498,7 +517,7 @@ private slots:
     // Display names come from ky-ui's brand-build.json, never a hard-coded KyAuth.
     void displayNamesComeFromBrandBuild()
     {
-        QFile f(QStringLiteral(KYAUTH_SOURCE_DIR "/packaging/brand-build.json"));
+        QFile f(QStringLiteral(KYAUTH_BRAND_DIR "/brand-build.json"));
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QJsonObject products = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("products")).toObject();
         const auto native = [&](const char *id) {
@@ -529,6 +548,7 @@ private slots:
         const QString source = QString::fromUtf8(qml.readAll());
         QVERIFY(!source.contains(QStringLiteral("\"KyAuth")));
         QVERIFY(!source.contains(QStringLiteral("KyIdentity")));
+        QVERIFY(!source.contains(QStringLiteral("Krotri")));
     }
 
     void wrongPasscodeCountsDown()
@@ -730,6 +750,260 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(add, "clicked"));
         QCOMPARE(c.accounts().size(), 1);
         QCOMPARE(c.accounts().first().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("Forge"));
+    }
+
+    // The real QML on phones (both ways up), in a small window and on a desktop: nothing runs off
+    // the side, controls are big enough to touch, and the signed-out pages end with the legal lines.
+    // KYAUTH_TEST_CAPTURE_DIR=<dir> also saves each page, light and dark.
+    void everyPageFits_data()
+    {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<bool>("wide");
+        QTest::newRow("phone") << QSize(360, 720) << false;
+        QTest::newRow("phone on its side") << QSize(720, 360) << true;
+        QTest::newRow("small phone on its side") << QSize(640, 360) << true;
+        QTest::newRow("phone with its keyboard up") << QSize(360, 430) << false;
+        QTest::newRow("default desktop window") << QSize(1000, 680) << true;
+        QTest::newRow("desktop") << QSize(1280, 800) << true;
+    }
+
+    void everyPageFits()
+    {
+        QFETCH(QSize, size);
+        QFETCH(bool, wide);
+        const QString captures = qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR");
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&warnings](const QList<QQmlError> &list) {
+            for (const QQmlError &e : list)
+                warnings << e.toString();
+        });
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.setInitialProperties({{QStringLiteral("width"), size.width()}, {QStringLiteral("height"), size.height()}});
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QCOMPARE(window->size(), size);
+        QCOMPARE(window->property("wide").toBool(), wide);
+
+        const auto check = [&](const char *page) {
+            QTest::qWait(60); // layouts settle over a polish or two
+            QStringList bad;
+            const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (!item->isVisible())
+                    return;
+                const QString text = item->property("text").toString();
+                const bool control = item->inherits("QQuickAbstractButton") || item->inherits("QQuickTextField")
+                                     || item->activeFocusOnTab();
+                if (control || !text.isEmpty()) {
+                    const QRectF box = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+                    const QString what = QStringLiteral("%1: %2 \"%3\" ").arg(QLatin1String(page), item->objectName(), text.left(40));
+                    if (box.left() < -0.5 || box.right() > size.width() + 0.5)
+                        bad << what + QStringLiteral("spans x %1 to %2").arg(box.left()).arg(box.right());
+                    if (control && (box.height() < 44 || box.width() < 44))
+                        bad << what + QStringLiteral("is only %1x%2").arg(box.width()).arg(box.height());
+                    if (item->property("truncated").toBool() && item->objectName() != QLatin1String("accountTitle"))
+                        bad << what + QStringLiteral("is cut short");
+                }
+                for (QQuickItem *child : item->childItems())
+                    walk(child);
+            };
+            walk(window->contentItem());
+            if (QQuickItem *line = item(window, "operatorLine")) {
+                QQuickItem *eula = item(window, "eulaLink");
+                QCOMPARE(eula != nullptr, bool(KY_BRAND_KROTRI));
+                if (eula) {
+                    const qreal bottom = eula->mapToScene(QPointF(0, eula->height())).y(), top = line->mapToScene(QPointF()).y();
+                    if (bottom > top + 0.5 || top - bottom > 1)
+                        bad << QStringLiteral("%1: the legal links are not directly above the operator line").arg(QLatin1String(page));
+                }
+                if (line->property("lineCount").toInt() != 1)
+                    bad << QStringLiteral("%1: the operator line wraps").arg(QLatin1String(page));
+            }
+            QVERIFY2(bad.isEmpty(), qPrintable(bad.join(QLatin1Char('\n'))));
+            if (captures.isEmpty())
+                return;
+            for (const char *mode : {"dark", "light"}) {
+                theme.setMode(QLatin1String(mode));
+                QTest::qWait(30);
+                QVERIFY(window->grabWindow().save(QStringLiteral("%1/%2-%3x%4-%5.png").arg(captures, QLatin1String(page))
+                                                      .arg(size.width()).arg(size.height()).arg(QLatin1String(mode))));
+            }
+        };
+#define CHECK_PAGE(name) check(name); if (QTest::currentTestFailed()) return
+
+        CHECK_PAGE("setup");
+        setUp(c);
+        CHECK_PAGE("vault-empty");
+        for (const char *uri : {"otpauth://totp/GitHub:alice%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=GitHub",
+                                "otpauth://totp/Example%20Bank:alice?secret=GEZDGNBVGY3TQOJQ&issuer=Example%20Bank&digits=8",
+                                "otpauth://totp/A%20service%20with%20a%20name%20far%20too%20long%20to%20fit:alice.longname%40mail.example.com?secret=MZXW6YTBOI2DGNBVGY3TQOJQGEZDGNBV"})
+            QVERIFY(c.addAccount(QLatin1String(uri)));
+        c.clearNotice();
+        for (const char *page : {"settings", "appearance", "about", "connect", "vault"}) {
+            window->setProperty("page", QLatin1String(page));
+            CHECK_PAGE(page);
+        }
+        QVERIFY(QMetaObject::invokeMethod(window, "addRequested"));
+        QTRY_VERIFY(window->property("sheetOpen").toBool());
+        QTRY_VERIFY(item(window, "otpUri"));
+        QTest::qWait(300); // the popup's opening transition
+        item(window, "otpUri")->setProperty("text", QStringLiteral("JBSWY3DPEHPK3PXP"));
+        QTest::qWait(60);
+        QQuickItem *field = item(window, "otpUri");
+        QVERIFY(field->hasActiveFocus());
+        QVERIFY(field->mapToScene(QPointF()).y() >= 0 && field->mapToScene(QPointF(0, field->height())).y() <= size.height());
+        if (!captures.isEmpty())
+            QVERIFY(window->grabWindow().save(QStringLiteral("%1/add-%2x%3-light.png").arg(captures).arg(size.width()).arg(size.height())));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("sheetOpen").toBool());
+
+        pair(c);
+        c.handlePushBody(challengePush(c, "c1"));
+        QTRY_VERIFY(!c.challenge().isEmpty());
+        QTest::qWait(300);
+        for (const char *mode : {"dark", "light"}) {
+            theme.setMode(QLatin1String(mode));
+            QTest::qWait(60);
+            if (!captures.isEmpty())
+                QVERIFY(window->grabWindow().save(QStringLiteral("%1/request-%2x%3-%4.png").arg(captures).arg(size.width())
+                                                      .arg(size.height()).arg(QLatin1String(mode))));
+        }
+        QCOMPARE(item(window, "rail") != nullptr, wide);
+        QCOMPARE(item(window, "nav_vault") != nullptr, !wide);
+        c.lock();
+        CHECK_PAGE("lock");
+#undef CHECK_PAGE
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
+    }
+
+    // The real QML without a pointer: every task from the keyboard, and none past the lock.
+    void keyboardReachesEverything()
+    {
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.setInitialProperties({{QStringLiteral("width"), 1000}, {QStringLiteral("height"), 680}});
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto type = [window](const QString &text) {
+            for (const QChar ch : text)
+                QTest::keyClick(window, ch.toLatin1());
+        };
+        const auto page = [window] { return window->property("page").toString(); };
+
+        // Setup: type, Enter, type, Enter.
+        QTRY_VERIFY(item(window, "newPasscode") && item(window, "newPasscode")->hasActiveFocus());
+        type(pass);
+        QTest::keyClick(window, Qt::Key_Return);
+        type(pass);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
+
+        // Ctrl+N adds; other shortcuts wait while the sheet is open.
+        for (const char *name : {"one", "two", "three"}) {
+            QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+            QTRY_VERIFY(item(window, "otpUri") && item(window, "otpUri")->hasActiveFocus());
+            QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+            QCOMPARE(page(), QStringLiteral("vault"));
+            item(window, "otpUri")->setProperty("text", QString(32, QLatin1Char(name[0] == 'o' ? 'A' : name[1] == 'w' ? 'B' : 'C')));
+            item(window, "keyName")->setProperty("text", QLatin1String(name));
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_VERIFY(!window->property("sheetOpen").toBool());
+        }
+        const int count = c.accounts().size();
+        QCOMPARE(count, 3);
+
+        // Tab reaches the codes, arrows move between them, Enter copies, Delete asks first.
+        QTRY_COMPARE(items(window, "accountCard").size(), count);
+        const auto focused = [window] { return window->activeFocusItem() ? window->activeFocusItem()->objectName() : QString(); };
+        for (int i = 0; i < 12 && focused() != QLatin1String("accountCard"); ++i)
+            QTest::keyClick(window, Qt::Key_Tab);
+        QCOMPARE(focused(), QStringLiteral("accountCard"));
+        QQuickItem *first = window->activeFocusItem();
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(focused(), QStringLiteral("accountCard"));
+        QVERIFY(window->activeFocusItem() != first);
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(window->activeFocusItem(), first);
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(QGuiApplication::clipboard()->text().size(), 6);
+        QObject *confirm = window->findChild<QObject *>(QStringLiteral("confirm"));
+        QTest::keyClick(window, Qt::Key_Delete);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Return); // Cancel has the focus
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QCOMPARE(c.accounts().size(), count);
+
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QCOMPARE(page(), QStringLiteral("settings"));
+        window->setProperty("page", QStringLiteral("appearance"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(page(), QStringLiteral("settings"));
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        QCOMPARE(page(), QStringLiteral("vault"));
+
+        // Lock, even with a sheet open; then nothing but the passcode works.
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(window->property("sheetOpen").toBool());
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QCOMPARE(c.state(), QStringLiteral("locked"));
+        QVERIFY(!window->property("sheetOpen").toBool());
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        QCOMPARE(page(), QStringLiteral("vault"));
+        QTRY_VERIFY(item(window, "passcode") && item(window, "passcode")->hasActiveFocus());
+        type(QStringLiteral("wrong1"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!c.busy() && c.attemptsLeft() == kWipeAfterFailures - 1);
+        QTRY_VERIFY(item(window, "passcode")->hasActiveFocus()); // ready to type again
+        type(pass);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
+    }
+
+    // The real QML: focus never lands on something scrolled out of sight.
+    void focusScrollsIntoView()
+    {
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.setInitialProperties({{QStringLiteral("width"), 360}, {QStringLiteral("height"), 720}});
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        setUp(c);
+        window->setProperty("page", QStringLiteral("connect"));
+        QTRY_VERIFY(item(window, "pairCode"));
+        QQuickItem *code = item(window, "pairCode");
+        code->forceActiveFocus();
+        window->resize(360, 260); // an on-screen keyboard takes the rest
+        const auto seen = [window](QQuickItem *i) {
+            return i->mapToScene(QPointF()).y() >= 0 && i->mapToScene(QPointF(0, i->height())).y() <= window->height();
+        };
+        QTRY_VERIFY(seen(code));
+        window->setProperty("page", QStringLiteral("appearance"));
+        QTRY_VERIFY(item(window, "pair_nord-pair"));
+        QQuickItem *nord = item(window, "pair_nord-pair");
+        QVERIFY(!seen(nord));
+        nord->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(seen(nord));
     }
 
     // The real QML: a confirmation never stays over the lock screen.

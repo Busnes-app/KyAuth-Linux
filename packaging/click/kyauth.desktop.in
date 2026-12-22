@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Auth
-Comment=Authenticator codes and Krotri Account sign-in approvals
+Name=@KY_BRAND_LABEL@
+Comment=Authenticator codes and @KY_IDENTITY_NAME@ sign-in approvals
 Exec=kyauth
 Icon=kyauth.png
 Terminal=false

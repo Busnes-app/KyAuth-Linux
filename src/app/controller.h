@@ -34,9 +34,12 @@ class Controller : public QObject {
     Q_PROPERTY(bool ubuntuTouch READ ubuntuTouch CONSTANT)
     Q_PROPERTY(bool qrScanner READ qrScanner CONSTANT)
     Q_PROPERTY(QString license READ license CONSTANT)
-    // Display names from packaging/brand-build.json (scripts/brand.py).
+    // Names and links of this brand build (cmake/brand.cmake). The Ky build has no legal pages.
     Q_PROPERTY(QString brandName READ brandName CONSTANT)
     Q_PROPERTY(QString identityName READ identityName CONSTANT)
+    Q_PROPERTY(QString operatorLine READ operatorLine CONSTANT)
+    Q_PROPERTY(QString eulaUrl READ eulaUrl CONSTANT)
+    Q_PROPERTY(QString privacyUrl READ privacyUrl CONSTANT)
 
 public:
     Controller(const QString &dataDir, const ky::ScryptParams &kdf, QObject *parent = nullptr);
@@ -60,6 +63,9 @@ public:
     QString license() const;
     static QString brandName() { return QStringLiteral(KY_BRAND_NAME); }
     static QString identityName() { return QStringLiteral(KY_IDENTITY_NAME); }
+    static QString operatorLine() { return QStringLiteral(KY_OPERATOR_LINE); }
+    static QString eulaUrl() { return QStringLiteral(KY_EULA_URL); }
+    static QString privacyUrl() { return QStringLiteral(KY_PRIVACY_URL); }
 
     Q_INVOKABLE void createPasscode(const QString &passcode, const QString &confirm);
     Q_INVOKABLE void unlock(const QString &passcode);

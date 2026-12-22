@@ -3,20 +3,20 @@
   <id>app.busnes.kyauth</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Krotri Auth</name>
-  <summary>Authenticator codes and Krotri Account sign-in approvals</summary>
+  <name>@KY_BRAND_NAME@</name>
+  <summary>Authenticator codes and @KY_IDENTITY_NAME@ sign-in approvals</summary>
   <developer id="app.busnes">
     <name>Busnes.app</name>
   </developer>
   <description>
     <p>
-      Krotri Auth keeps your two-factor authentication codes and approves Krotri Account sign-ins on
-      your phone.
+      @KY_BRAND_NAME@ keeps your two-factor authentication codes and approves @KY_IDENTITY_NAME@ sign-ins on
+      your phone or computer.
     </p>
     <ul>
       <li>TOTP codes (SHA-1, SHA-256 and SHA-512; 6 to 8 digits) from an otpauth:// link</li>
-      <li>Krotri Account push sign-in with number matching, over UnifiedPush</li>
-      <li>Everything encrypted under your passcode, and locked when Krotri Auth leaves the screen</li>
+      <li>@KY_IDENTITY_NAME@ push sign-in with number matching, over UnifiedPush</li>
+      <li>Everything encrypted under your passcode, and locked when @KY_BRAND_NAME@ leaves the screen</li>
     </ul>
   </description>
   <launchable type="desktop-id">app.busnes.kyauth.desktop</launchable>
@@ -26,16 +26,18 @@
     <category>Utility</category>
     <category>Security</category>
   </categories>
+  <!-- One window for desktops and for phones from 360 px wide, in either orientation. -->
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
   <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
     <control>touch</control>
   </supports>
-  <recommends>
-    <control>keyboard</control>
-    <display_length compare="ge">360</display_length>
-  </recommends>
   <branding>
-    <color type="primary" scheme_preference="light">#f3f4f7</color>
-    <color type="primary" scheme_preference="dark">#5b4482</color>
+    <color type="primary" scheme_preference="light">@KY_COLOR_LIGHT@</color>
+    <color type="primary" scheme_preference="dark">@KY_COLOR_DARK@</color>
   </branding>
   <content_rating type="oars-1.1" />
   <releases>

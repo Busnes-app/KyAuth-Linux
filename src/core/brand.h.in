@@ -1,0 +1,9 @@
+// Filled by cmake/brand.cmake from packaging/brand/@KY_BRAND@/brand-build.json.
+#pragma once
+#define KY_BRAND_KROTRI @KY_BRAND_KROTRI@
+#define KY_BRAND_NAME "@KY_BRAND_NAME@"
+#define KY_IDENTITY_NAME "@KY_IDENTITY_NAME@"
+#define KY_DEFAULT_PAIR "@KY_DEFAULT_PAIR@"
+#define KY_OPERATOR_LINE "@KY_OPERATOR_LINE@"
+#define KY_EULA_URL "@KY_EULA_URL@"
+#define KY_PRIVACY_URL "@KY_PRIVACY_URL@"

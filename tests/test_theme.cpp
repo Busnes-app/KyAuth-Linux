@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include "brand.h"
+
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -62,6 +64,16 @@ double ciede2000(const Lab &p, const Lab &q)
 
 double deltaE(const QColor &x, const QColor &y) { return ciede2000(lab(x), lab(y)); }
 
+// The build's own pair, and the other build's, which this one must not offer.
+#if KY_BRAND_KROTRI
+const QString own = QStringLiteral("heather"), ownName = QStringLiteral("Heather"), other = QStringLiteral("busnes");
+const QString ownLightBg = QStringLiteral("#f3f4f7"), ownDarkBg = QStringLiteral("#1e212b");
+#else
+const QString own = QStringLiteral("busnes"), ownName = QStringLiteral("Busnes"), other = QStringLiteral("heather");
+const QString ownLightBg = QStringLiteral("#f8f6f0"), ownDarkBg = QStringLiteral("#182326");
+#endif
+const QString ownPair = own + QStringLiteral("-pair");
+
 const double minContrast = 4.5, minAccentDanger = 20, minOther = 10;
 
 } // namespace
@@ -82,27 +94,38 @@ private slots:
             QVERIFY(!half(p.id, false).dark);
             QVERIFY(half(p.id, true).dark);
         }
-        QCOMPARE(names, (QStringList{QStringLiteral("Heather"), QStringLiteral("Matter"), QStringLiteral("Keystone"),
+        QCOMPARE(names, (QStringList{ownName, QStringLiteral("Matter"), QStringLiteral("Keystone"),
                                      QStringLiteral("Forest"), QStringLiteral("Damson"), QStringLiteral("Nord")}));
+        QCOMPARE(pairs().first().id, QStringLiteral(KY_DEFAULT_PAIR));
     }
 
     // Spot values copied from ky-ui 0.22.0 tokens.css and themes.js.
     void valuesMatchKyUi()
     {
-        const QString heather = QStringLiteral("heather-pair");
-        const Half &light = half(heather, false), &dark = half(heather, true);
-        QCOMPARE(light.bg.name(), QStringLiteral("#f3f4f7"));
+        const Half &light = half(ownPair, false), &dark = half(ownPair, true);
+        QCOMPARE(light.bg.name(), ownLightBg);
+        QCOMPARE(dark.bg.name(), ownDarkBg);
+#if KY_BRAND_KROTRI
         QCOMPARE(light.accent.name(), QStringLiteral("#5b4482"));
+        QCOMPARE(light.pressed.name(), QStringLiteral("#efeff0")); // color-mix(#ffffff 93%, #1b1e2b)
+        QCOMPARE(dark.accent.name(), QStringLiteral("#baa6e3"));
+        QCOMPARE(dark.sidebarStart.name(), QStringLiteral("#232632"));
+#else
+        QCOMPARE(light.accent.name(), QStringLiteral("#bf3f18"));
+        QCOMPARE(dark.accent.name(), QStringLiteral("#f5865f"));
+        QCOMPARE(dark.sidebarStart.name(), QStringLiteral("#1f2b2e"));
+#endif
         QCOMPARE(light.danger.name(), QStringLiteral("#a8174e"));
         QCOMPARE(light.warning.name(), QStringLiteral("#7a5f00"));
         QCOMPARE(light.success.name(), QStringLiteral("#267442"));
-        QCOMPARE(dark.bg.name(), QStringLiteral("#1e212b"));
-        QCOMPARE(dark.accent.name(), QStringLiteral("#baa6e3"));
         QCOMPARE(dark.danger.name(), QStringLiteral("#ff8fb1"));
-        QCOMPARE(half(QStringLiteral("forest-pair"), false).success.name(), QStringLiteral("#00737a"));
-        QCOMPARE(half(QStringLiteral("forest-pair"), true).success.name(), QStringLiteral("#6ee0d0"));
+        QCOMPARE(half(QStringLiteral("keystone-pair"), false).accent.name(), QStringLiteral("#4c42b3"));
+        QCOMPARE(half(QStringLiteral("keystone-pair"), true).bg.name(), QStringLiteral("#13141f"));
         QCOMPARE(half(QStringLiteral("damson-pair"), false).danger.name(), QStringLiteral("#bd2315"));
         QCOMPARE(half(QStringLiteral("damson-pair"), true).danger.name(), QStringLiteral("#ff9173"));
+        QCOMPARE(half(QStringLiteral("forest-pair"), true).sidebarEnd.name(), QStringLiteral("#223629"));
+        QCOMPARE(half(QStringLiteral("forest-pair"), false).success.name(), QStringLiteral("#00737a"));
+        QCOMPARE(half(QStringLiteral("forest-pair"), true).success.name(), QStringLiteral("#6ee0d0"));
         QCOMPARE(half(QStringLiteral("nord-pair"), true).danger.name(), QStringLiteral("#ecc4c8"));
         QCOMPARE(half(QStringLiteral("nord-pair"), true).success.name(), QStringLiteral("#bcd4aa"));
         QCOMPARE(soft(light.danger, light.panel).name(), mix(light.danger, 12, light.panel).name());
@@ -145,6 +168,9 @@ private slots:
         for (const Half &h : halves()) {
             QVERIFY2(contrast(h.ink, h.bg) >= minContrast && contrast(h.ink, h.panel) >= minContrast, qPrintable(h.id));
             QVERIFY2(contrast(h.muted, h.bg) >= minContrast && contrast(h.muted, h.panel) >= minContrast, qPrintable(h.id));
+            for (const QColor &side : {h.sidebarStart, h.sidebarEnd})
+                QVERIFY2(contrast(h.ink, side) >= minContrast && contrast(h.muted, side) >= minContrast, qPrintable(h.id));
+            QVERIFY2(contrast(h.accent, h.bg) >= minContrast, qPrintable(h.id)); // legal links
             QVERIFY2(contrast(h.accentInk, h.accent) >= minContrast, qPrintable(h.id));
             QVERIFY2(contrast(h.bg, h.danger) >= minContrast, qPrintable(h.id)); // destructive confirm button
             QVERIFY2(contrast(h.bg, h.ink) >= minContrast, qPrintable(h.id));    // plain notice
@@ -169,25 +195,30 @@ private slots:
         QTest::addColumn<QString>("mode");
         QTest::addColumn<QString>("pair");
         QTest::addColumn<QString>("expectedMode");
-        const QString heather = QStringLiteral("heather-pair"), system = QStringLiteral("system"),
-                      light = QStringLiteral("light"), dark = QStringLiteral("dark");
-        QTest::newRow("nothing saved") << QString() << QString() << heather << system;
-        QTest::newRow("Busnes Light id") << QStringLiteral("busnes-light") << QString() << heather << light;
-        QTest::newRow("Busnes Dark id") << QStringLiteral("busnes-dark") << system << heather << dark;
-        QTest::newRow("Busnes Light name") << QStringLiteral("Busnes Light") << QString() << heather << light;
-        QTest::newRow("Busnes Dark name") << QStringLiteral("Busnes Dark") << QString() << heather << dark;
-        QTest::newRow("Busnes pair keeps its mode") << QStringLiteral("busnes-pair") << dark << heather << dark;
-        QTest::newRow("removed: ocean") << QStringLiteral("ocean-pair") << dark << heather << system;
-        QTest::newRow("removed: ky") << QStringLiteral("Patina Ky") << QString() << heather << system;
-        QTest::newRow("system") << system << QString() << heather << system;
-        QTest::newRow("removed: coffee") << QStringLiteral("coffee") << dark << heather << system;
-        QTest::newRow("removed: cyber-punk") << QStringLiteral("cyber-punk") << QString() << heather << system;
-        QTest::newRow("removed: oled") << QStringLiteral("oled") << light << heather << system;
-        QTest::newRow("removed: tropic-night") << QStringLiteral("tropic-night") << QString() << heather << system;
-        QTest::newRow("garbage") << QStringLiteral("<script>") << dark << heather << system;
+        const QString system = QStringLiteral("system"), light = QStringLiteral("light"), dark = QStringLiteral("dark");
+        QTest::newRow("nothing saved") << QString() << QString() << ownPair << system;
+        QTest::newRow("own light id") << own + QStringLiteral("-light") << QString() << ownPair << light;
+        QTest::newRow("own dark id") << own + QStringLiteral("-dark") << system << ownPair << dark;
+        QTest::newRow("own light name") << ownName + QStringLiteral(" Light") << QString() << ownPair << light;
+        QTest::newRow("own dark name") << ownName + QStringLiteral(" Dark") << QString() << ownPair << dark;
+        QTest::newRow("other build's pair keeps mode") << other + QStringLiteral("-pair") << dark << ownPair << dark;
+        QTest::newRow("other build's light id") << other + QStringLiteral("-light") << dark << ownPair << light;
+        QTest::newRow("other build's dark id") << other + QStringLiteral("-dark") << QString() << ownPair << dark;
+        QTest::newRow("other build's light name") << (other.left(1).toUpper() + other.mid(1) + QStringLiteral(" Light")) << QString() << ownPair << light;
+        QTest::newRow("other build's dark name") << (other.left(1).toUpper() + other.mid(1) + QStringLiteral(" Dark")) << QString() << ownPair << dark;
+        QTest::newRow("system") << system << QString() << ownPair << system;
+        QTest::newRow("retired: Ocean pair") << QStringLiteral("ocean-pair") << dark << ownPair << system;
+        QTest::newRow("retired: Ky pair") << QStringLiteral("ky-pair") << light << ownPair << system;
+        QTest::newRow("retired: Ocean half") << QStringLiteral("white-cliffs") << QString() << ownPair << system;
+        QTest::newRow("retired: Ky half") << QStringLiteral("patina-ky") << QString() << ownPair << system;
+        QTest::newRow("removed: coffee") << QStringLiteral("coffee") << dark << ownPair << system;
+        QTest::newRow("removed: cyber-punk") << QStringLiteral("cyber-punk") << QString() << ownPair << system;
+        QTest::newRow("removed: oled") << QStringLiteral("oled") << light << ownPair << system;
+        QTest::newRow("removed: tropic-night") << QStringLiteral("tropic-night") << QString() << ownPair << system;
+        QTest::newRow("garbage") << QStringLiteral("<script>") << dark << ownPair << system;
         QTest::newRow("pair keeps mode") << QStringLiteral("nord-pair") << dark << QStringLiteral("nord-pair") << dark;
-        QTest::newRow("pair, bad mode") << QStringLiteral("keystone-pair") << QStringLiteral("sepia") << QStringLiteral("keystone-pair") << system;
-        QTest::newRow("current half id") << QStringLiteral("damson-dark") << QString() << QStringLiteral("damson-pair") << dark;
+        QTest::newRow("pair, bad mode") << QStringLiteral("damson-pair") << QStringLiteral("sepia") << QStringLiteral("damson-pair") << system;
+        QTest::newRow("current half id") << QStringLiteral("keystone-dark") << QString() << QStringLiteral("keystone-pair") << dark;
         QTest::newRow("current half alias") << QStringLiteral("Paper Clean") << QString() << QStringLiteral("nord-pair") << light;
     }
 
@@ -209,26 +240,26 @@ private slots:
         const QString file = dir.filePath(QStringLiteral("config/theme.ini"));
         {
             Theme fresh(file);
-            QCOMPARE(fresh.pair(), QStringLiteral("heather-pair"));
+            QCOMPARE(fresh.pair(), ownPair);
             QCOMPARE(fresh.mode(), QStringLiteral("system"));
             QVERIFY(!QFile::exists(file));
         }
         {
             QSettings old(file, QSettings::IniFormat);
-            old.setValue(QStringLiteral("pair"), QStringLiteral("busnes-dark"));
+            old.setValue(QStringLiteral("pair"), own + QStringLiteral("-dark"));
             old.setValue(QStringLiteral("mode"), QStringLiteral("system"));
         }
         {
             Theme t(file);
-            QCOMPARE(t.pair(), QStringLiteral("heather-pair"));
+            QCOMPARE(t.pair(), ownPair);
             QCOMPARE(t.mode(), QStringLiteral("dark"));
             QVERIFY(t.dark());
-            QCOMPARE(t.halfName(), QStringLiteral("Heather Dark"));
-            QCOMPARE(QSettings(file, QSettings::IniFormat).value(QStringLiteral("pair")).toString(), QStringLiteral("heather-pair"));
+            QCOMPARE(t.halfName(), ownName + QStringLiteral(" Dark"));
+            QCOMPARE(QSettings(file, QSettings::IniFormat).value(QStringLiteral("pair")).toString(), ownPair);
         }
         QSettings(file, QSettings::IniFormat).setValue(QStringLiteral("pair"), QStringLiteral("space"));
         Theme removed(file);
-        QCOMPARE(removed.pair(), QStringLiteral("heather-pair"));
+        QCOMPARE(removed.pair(), ownPair);
         QCOMPARE(removed.mode(), QStringLiteral("system"));
         QCOMPARE(QSettings(file, QSettings::IniFormat).value(QStringLiteral("mode")).toString(), QStringLiteral("system"));
     }
@@ -240,10 +271,10 @@ private slots:
         Theme t(file);
         QSignalSpy changed(&t, &Theme::changed);
         QVERIFY(!t.dark());
-        QCOMPARE(t.colors().value(QStringLiteral("bg")).value<QColor>().name(), QStringLiteral("#f3f4f7"));
+        QCOMPARE(t.colors().value(QStringLiteral("bg")).value<QColor>().name(), ownLightBg);
         t.setSystemDark(true);
         QVERIFY(t.dark());
-        QCOMPARE(t.colors().value(QStringLiteral("bg")).value<QColor>().name(), QStringLiteral("#1e212b"));
+        QCOMPARE(t.colors().value(QStringLiteral("bg")).value<QColor>().name(), ownDarkBg);
         QCOMPARE(changed.count(), 1);
 
         t.setMode(QStringLiteral("light"));
@@ -253,7 +284,7 @@ private slots:
         QCOMPARE(changed.count(), 2);
         t.setMode(QStringLiteral("sepia"));
         t.setPair(QStringLiteral("coffee"));
-        t.setPair(QStringLiteral("heather-dark")); // halves are not pairs
+        t.setPair(own + QStringLiteral("-dark")); // halves are not pairs
         QCOMPARE(changed.count(), 2);
         t.setPair(QStringLiteral("forest-pair"));
         QCOMPARE(t.halfName(), QStringLiteral("Forest Light"));

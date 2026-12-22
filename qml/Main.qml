@@ -5,12 +5,15 @@ import QtQuick.Layouts 1.15
 ApplicationWindow {
     id: win
     visible: true
+    // The phone size; main.cpp opens a larger window on a desktop screen.
     width: 400
     height: 800
+    minimumWidth: 360
+    minimumHeight: 240
     title: controller.brandName
     color: bg
 
-    // The chosen half of a suite pair (ky-ui 0.11.0); see src/app/theme.cpp.
+    // The chosen half of a suite pair (ky-ui 0.22.0); see src/app/theme.cpp.
     readonly property color bg: theme.colors.bg
     readonly property color panel: theme.colors.panel
     readonly property color pressed: theme.colors.pressed
@@ -31,6 +34,17 @@ ApplicationWindow {
     property string page: "vault"   // vault | settings | appearance | connect | scan | about
     property string scanFor: ""     // account | pairing
 
+    // Desktop windows, tablets and phones on their side get a rail beside the page; a phone held
+    // upright keeps its tabs below.
+    readonly property bool wide: width >= 720 || (width >= 560 && width > height * 1.4)
+    readonly property bool unlocked: controller.state === "unlocked"
+    readonly property bool railShown: wide && unlocked && page !== "scan"
+    readonly property int railWidth: width >= 960 ? 240 : 208
+    readonly property bool subPage: page === "appearance" || page === "about" || page === "connect"
+    property bool sheetOpen: false  // the add sheet, which lives in the unlocked page
+    readonly property bool keysFree: unlocked && !sheetOpen && !confirm.visible
+    signal addRequested()
+
     font.family: "Space Grotesk"   // bundled; see ky::theme::loadBundledFonts
     font.pixelSize: 15
     palette.window: bg
@@ -44,7 +58,7 @@ ApplicationWindow {
 
     Connections {
         target: controller
-        function onStateChanged() { win.page = "vault"; confirm.close() }
+        function onStateChanged() { win.page = "vault"; win.sheetOpen = false; confirm.close() }
         function onNoticeChanged() { if (controller.notice !== "") noticeTimer.restart(); else noticeTimer.stop() }
         function onPairingChanged() { if (controller.pairing.server !== undefined && win.page === "connect") win.page = "settings" }
     }
@@ -60,7 +74,30 @@ ApplicationWindow {
                        : controller.state === "locked" ? lockPage : mainPage
     }
 
+    // ---- Keyboard ----------------------------------------------------------------------------
+    // Settings lists these. Locking and quitting also work while a sheet is open.
+
+    Shortcut { sequence: "Ctrl+L"; context: Qt.ApplicationShortcut; enabled: win.unlocked; onActivated: controller.lock() }
+    Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.keysFree; onActivated: { win.page = "vault"; win.addRequested() } }
+    Shortcut { sequence: "Ctrl+1"; enabled: win.keysFree; onActivated: win.page = "vault" }
+    Shortcut { sequences: ["Ctrl+2", "Ctrl+,"]; enabled: win.keysFree; onActivated: win.page = "settings" }
+    Shortcut {
+        sequence: "Escape"
+        enabled: win.keysFree && (win.subPage || win.page === "scan")
+        onActivated: win.page = win.subPage ? "settings" : win.scanFor === "pairing" ? "connect" : "vault"
+    }
+
     // ---- Building blocks ----------------------------------------------------------------------
+
+    // Drawn just outside whatever the keyboard is on.
+    component FocusRing: Rectangle {
+        anchors.fill: parent
+        anchors.margins: -4
+        color: "transparent"
+        border.width: 2
+        border.color: win.ink
+    }
 
     component Card: Rectangle {
         id: card
@@ -72,11 +109,18 @@ ApplicationWindow {
         implicitHeight: col.implicitHeight + 40
         radius: 20
         color: tap.pressed ? win.pressed : win.panel
-        border.color: win.line
+        border.color: tap.containsMouse ? win.muted : win.line
+        activeFocusOnTab: tappable
+        Keys.onReturnPressed: tapped()
+        Keys.onEnterPressed: tapped()
+        Keys.onSpacePressed: tapped()
+        Keys.onDeletePressed: held()
+        FocusRing { visible: card.activeFocus; radius: 24 }
         MouseArea {
             id: tap
             anchors.fill: parent
             enabled: card.tappable
+            hoverEnabled: true
             onClicked: card.tapped()
             onPressAndHold: card.held()
         }
@@ -118,12 +162,15 @@ ApplicationWindow {
         font.pixelSize: 16
         font.bold: filled
         opacity: enabled ? 1 : 0.45
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
         background: Rectangle {
             radius: height / 2
             readonly property color fill: pill.danger ? win.danger : win.accent
             color: pill.filled ? (pill.down ? Qt.darker(fill, 1.15) : fill)
-                               : (pill.down ? win.pressed : (pill.quiet ? "transparent" : win.panel))
+                               : (pill.down || pill.hovered ? win.pressed : (pill.quiet ? "transparent" : win.panel))
             border.color: pill.filled || pill.quiet ? "transparent" : win.line
+            FocusRing { visible: pill.visualFocus; radius: height / 2 }
         }
         contentItem: Label {
             text: pill.text
@@ -196,7 +243,13 @@ ApplicationWindow {
         implicitWidth: 48
         implicitHeight: 48
         Layout.leftMargin: -18
-        background: Rectangle { radius: height / 2; color: back.down ? win.pressed : "transparent" }
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        background: Rectangle {
+            radius: height / 2
+            color: back.down || back.hovered ? win.pressed : "transparent"
+            FocusRing { visible: back.visualFocus; anchors.margins: 0; radius: height / 2 }
+        }
         contentItem: Item {
             Icon { glyph: "back"; stroke: win.ink; anchors.centerIn: parent }
         }
@@ -253,7 +306,13 @@ ApplicationWindow {
         Layout.leftMargin: -8
         Layout.rightMargin: -8
         implicitHeight: 52
-        background: Rectangle { radius: 14; color: valueRow.down ? win.pressed : "transparent" }
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        background: Rectangle {
+            radius: 14
+            color: valueRow.down || valueRow.hovered ? win.pressed : "transparent"
+            FocusRing { visible: valueRow.visualFocus; anchors.margins: 0; radius: 14 }
+        }
         contentItem: RowLayout {
             spacing: 8
             Label { text: valueRow.text; font.pixelSize: 16; color: win.ink; Layout.leftMargin: 8 }
@@ -310,7 +369,16 @@ ApplicationWindow {
         Layout.fillWidth: true
         implicitHeight: 56
         radius: 14
-        color: choiceTap.pressed ? win.pressed : "transparent"
+        color: choiceTap.pressed || choiceTap.containsMouse ? win.pressed : "transparent"
+        activeFocusOnTab: true
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: label
+        Accessible.checked: checked
+        Accessible.onPressAction: picked()
+        Keys.onReturnPressed: picked()
+        Keys.onEnterPressed: picked()
+        Keys.onSpacePressed: picked()
+        FocusRing { visible: choice.activeFocus; anchors.margins: 0; radius: 14 }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 8
@@ -340,23 +408,151 @@ ApplicationWindow {
                 }
             }
         }
-        MouseArea { id: choiceTap; anchors.fill: parent; onClicked: choice.picked() }
+        MouseArea { id: choiceTap; anchors.fill: parent; hoverEnabled: true; onClicked: choice.picked() }
+    }
+
+    // Moves a flickable so that the focused item inside `column` can be seen: the keyboard can
+    // focus what is scrolled away, and an on-screen keyboard shrinks the window over a field.
+    function reveal(flick, column) {
+        const item = win.activeFocusItem
+        let above = item
+        while (above && above !== column)
+            above = above.parent
+        if (!above || item === column)
+            return
+        const top = item.mapToItem(column, 0, 0).y - 16, bottom = top + item.height + 32
+        if (bottom > flick.contentY + flick.height)
+            flick.contentY = Math.min(bottom, flick.contentHeight) - flick.height
+        if (top < flick.contentY)
+            flick.contentY = Math.max(0, top)
     }
 
     // A full-height column that scrolls when it does not fit.
     component Scrolling: ScrollView {
         id: scroll
         default property alias content: column.data
+        property int maxWidth: 1152      // ky-ui --ky-content-max
+        property bool fill: false        // at least as tall as the page and centred in it, for the signed-out pages
+        readonly property int inset: win.wide ? 32 : 20
         contentWidth: availableWidth
+        contentHeight: column.height
         topPadding: 20
         bottomPadding: 20
         clip: true
         ColumnLayout {
             id: column
-            x: 20
-            width: scroll.availableWidth - 40
+            x: scroll.fill ? (scroll.availableWidth - width) / 2 : scroll.inset
+            width: Math.min(scroll.availableWidth - 2 * scroll.inset, scroll.maxWidth)
+            height: scroll.fill ? Math.max(implicitHeight, scroll.availableHeight) : implicitHeight
             spacing: 16
         }
+        // Its own function: Qt.callLater drops all but the last call of a shared one.
+        function follow() { win.reveal(contentItem, column) }
+        onHeightChanged: Qt.callLater(follow)
+        Connections {
+            target: win
+            function onActiveFocusItemChanged() { scroll.follow() }
+        }
+    }
+
+    // Cards side by side where there is room. Children take `cell` as their preferred width.
+    component Columns: GridLayout {
+        property int minCell: 300
+        property int most: 2
+        // The page column's width, which no layout sets: measuring the grid itself would feed back.
+        readonly property real space: parent ? parent.width : 0
+        readonly property real cell: (space - (columns - 1) * columnSpacing) / columns
+        columns: Math.max(1, Math.min(most, Math.floor((space + columnSpacing) / (minCell + columnSpacing))))
+        columnSpacing: 16
+        rowSpacing: 16
+        Layout.fillWidth: true
+    }
+
+    // A dialog that scrolls when the window, or what an on-screen keyboard leaves of it, is short.
+    component Sheet: Popup {
+        id: sheet
+        default property alias content: sheetColumn.data
+        modal: true
+        focus: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(win.width - 40, 420)
+        // Told by the column: on Qt 5.15 a layout settles its implicit height while it is read, so
+        // a binding that reads it here is a loop.
+        property real contentTall: 0
+        height: Math.min(contentTall + 48, win.height - 24)
+        padding: 24
+        background: Rectangle { radius: 24; color: win.panel; border.color: win.line }
+        contentItem: Flickable {
+            id: sheetFlick
+            contentWidth: sheetColumn.width
+            contentHeight: sheet.contentTall
+            boundsBehavior: Flickable.StopAtBounds
+            clip: contentHeight > height
+            function follow() { win.reveal(sheetFlick, sheetColumn) }
+            onHeightChanged: Qt.callLater(follow)
+            Connections {
+                target: win
+                function onActiveFocusItemChanged() { sheetFlick.follow() }
+            }
+            ColumnLayout {
+                id: sheetColumn
+                width: Math.min(win.width - 40, 420) - 48
+                onImplicitHeightChanged: sheet.contentTall = implicitHeight
+                Component.onCompleted: sheet.contentTall = implicitHeight
+                spacing: 14
+            }
+        }
+    }
+
+    component Link: AbstractButton {
+        id: link
+        property string url
+        implicitHeight: 44
+        leftPadding: 8
+        rightPadding: 8
+        Accessible.role: Accessible.Link
+        Accessible.name: text
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        onClicked: Qt.openUrlExternally(url)
+        background: Item { FocusRing { visible: link.visualFocus; anchors.margins: 0; radius: 10 } }
+        contentItem: Label {
+            text: link.text
+            font.pixelSize: 14
+            font.underline: true
+            color: win.accent
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+
+    // How every suite app ends: its legal pages, directly above the operator line.
+    component LegalFooter: ColumnLayout {
+        objectName: "legalFooter"
+        spacing: 0
+        Layout.fillWidth: true
+        RowLayout {
+            visible: controller.eulaUrl !== ""
+            spacing: 0
+            Layout.alignment: Qt.AlignHCenter
+            Link { objectName: "eulaLink"; text: qsTr("EULA"); url: controller.eulaUrl }
+            Label { text: "·"; font.pixelSize: 14; color: win.muted }
+            Link { objectName: "privacyLink"; text: qsTr("Privacy Policy"); url: controller.privacyUrl }
+        }
+        Body {
+            objectName: "operatorLine"
+            text: controller.operatorLine
+            font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+
+    component Shortcuts: RowLayout {
+        property alias keys: keysLabel.text
+        property alias what: whatLabel.text
+        spacing: 12
+        Layout.fillWidth: true
+        Label { id: whatLabel; font.pixelSize: 15; color: win.ink; wrapMode: Text.Wrap; Layout.fillWidth: true }
+        Label { id: keysLabel; font.pixelSize: 13; font.weight: Font.Medium; color: win.muted }
     }
 
     // ---- Notices and confirmations ------------------------------------------------------------
@@ -367,11 +563,11 @@ ApplicationWindow {
         readonly property bool status: ["danger", "warning", "success"].indexOf(controller.noticeKind) >= 0
         visible: controller.notice !== ""
         z: 10
-        anchors.left: parent.left
-        anchors.right: parent.right
+        width: win.wide ? Math.min(480, parent.width - 32 - (win.railShown ? win.railWidth : 0)) : parent.width - 32
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: win.railShown ? win.railWidth / 2 : 0
         anchors.bottom: parent.bottom
-        anchors.margins: 16
-        anchors.bottomMargin: 100
+        anchors.bottomMargin: win.wide ? 24 : 100
         radius: 16
         color: !status ? win.ink : controller.noticeKind === "danger" ? win.dangerSoft
              : controller.noticeKind === "warning" ? win.warningSoft : win.successSoft
@@ -405,6 +601,9 @@ ApplicationWindow {
             }
             ToolButton {
                 text: "✕"
+                Accessible.name: qsTr("Dismiss")
+                implicitWidth: 44
+                implicitHeight: 44
                 palette.buttonText: notice.status ? win.ink : win.bg
                 onClicked: controller.clearNotice()
             }
@@ -416,25 +615,22 @@ ApplicationWindow {
         }
     }
 
-    Popup {
-        id: confirm
-        objectName: "confirm"
+    // Apart from the sheet: Qt 5.15 drops a component's layout when its use declares properties.
+    QtObject {
+        id: confirmation
         property string question
         property string verb
         property var action
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(win.width - 40, 400)
-        padding: 24
-        background: Rectangle { radius: 24; color: win.panel }
-        ColumnLayout {
-            width: parent.width
-            spacing: 16
-            Body { text: confirm.question; color: win.ink; font.pixelSize: 16 }
-            Pill { text: confirm.verb; filled: true; danger: true; onClicked: { confirm.close(); confirm.action() } }
-            Pill { text: qsTr("Cancel"); quiet: true; onClicked: confirm.close() }
-        }
-        function ask(q, v, a) { question = q; verb = v; action = a; open() }
+        function ask(q, v, a) { question = q; verb = v; action = a; confirm.open() }
+    }
+
+    Sheet {
+        id: confirm
+        objectName: "confirm"
+        onOpened: keep.forceActiveFocus(win.wide ? Qt.TabFocusReason : Qt.OtherFocusReason)
+        Body { text: confirmation.question; color: win.ink; font.pixelSize: 16 }
+        Pill { text: confirmation.verb; filled: true; danger: true; onClicked: { confirm.close(); confirmation.action() } }
+        Pill { id: keep; text: qsTr("Cancel"); quiet: true; onClicked: confirm.close() }
     }
 
     // ---- Setup and lock -----------------------------------------------------------------------
@@ -442,6 +638,9 @@ ApplicationWindow {
     Component {
         id: setupPage
         Scrolling {
+            fill: true
+            maxWidth: win.wide ? 420 : 1152
+            Item { visible: win.wide; Layout.fillHeight: true }
             Brand { Layout.topMargin: 24; Layout.bottomMargin: 8 }
             Title { text: qsTr("Choose a passcode"); font.pixelSize: 26 }
             Body {
@@ -451,8 +650,11 @@ ApplicationWindow {
             }
             Field {
                 id: pass1
+                objectName: "newPasscode"
                 placeholderText: qsTr("Passcode (6 or more characters)")
                 echoMode: TextInput.Password
+                Component.onCompleted: if (win.wide) forceActiveFocus() // a phone would raise its keyboard
+                onAccepted: pass2.forceActiveFocus()
             }
             Field {
                 id: pass2
@@ -468,17 +670,23 @@ ApplicationWindow {
                 onClicked: controller.createPasscode(pass1.text, pass2.text)
             }
             BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
+            Item { Layout.fillHeight: true }
+            LegalFooter {}
         }
     }
 
     Component {
         id: lockPage
         Scrolling {
+            fill: true
+            maxWidth: win.wide ? 420 : 1152
+            Item { visible: win.wide; Layout.fillHeight: true }
             Brand { Layout.topMargin: 24; Layout.bottomMargin: 8 }
             Title { text: qsTr("%1 is locked").arg(controller.brandName); font.pixelSize: 26 }
             Body { text: qsTr("Enter your passcode to see your codes and sign-in requests.") }
             Field {
                 id: pass
+                objectName: "passcode"
                 placeholderText: qsTr("Passcode")
                 echoMode: TextInput.Password
                 enabled: controller.retryIn === 0 && !controller.busy
@@ -509,10 +717,12 @@ ApplicationWindow {
                 visible: controller.vaultUnreadable && !controller.busy
                 text: qsTr("Erase %1 and start over").arg(controller.brandName)
                 danger: true
-                onClicked: confirm.ask(qsTr("Erase %1? Every account in the vault is lost. If you installed an older %1, install the newest one instead.").arg(controller.brandName),
+                onClicked: confirmation.ask(qsTr("Erase %1? Every account in the vault is lost. If you installed an older %1, install the newest one instead.").arg(controller.brandName),
                                        qsTr("Erase"), function () { controller.eraseUnreadable() })
             }
             BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
+            Item { Layout.fillHeight: true }
+            LegalFooter {}
         }
     }
 
@@ -523,6 +733,7 @@ ApplicationWindow {
         Item {
             Loader {
                 anchors.fill: parent
+                anchors.leftMargin: rail.visible ? rail.width : 0
                 anchors.bottomMargin: nav.visible ? nav.height : 0
                 sourceComponent: win.page === "settings" ? settingsPage
                                : win.page === "appearance" ? appearancePage
@@ -532,8 +743,69 @@ ApplicationWindow {
             }
 
             Rectangle {
+                id: rail
+                objectName: "rail"
+                visible: win.railShown
+                width: win.railWidth
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                clip: true
+                gradient: Gradient {
+                    GradientStop { position: 0; color: theme.colors.sidebarStart }
+                    GradientStop { position: 1; color: theme.colors.sidebarEnd }
+                }
+                Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: win.line }
+                ColumnLayout {
+                    x: 12
+                    y: 16
+                    width: parent.width - 24
+                    spacing: 4
+                    Brand { size: 28; Layout.leftMargin: 8; Layout.bottomMargin: 12 }
+                    Repeater {
+                        model: [{ key: "vault", label: qsTr("Vault") },
+                                { key: "settings", label: qsTr("Settings") },
+                                { key: "lock", label: qsTr("Lock") }]
+                        AbstractButton {
+                            id: place
+                            readonly property bool current: modelData.key === (win.subPage ? "settings" : win.page)
+                            objectName: "rail_" + modelData.key
+                            text: modelData.label
+                            Accessible.name: text
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+                            Keys.onReturnPressed: clicked()
+                            Keys.onEnterPressed: clicked()
+                            onClicked: {
+                                if (modelData.key === "lock")
+                                    controller.lock()
+                                else
+                                    win.page = modelData.key
+                            }
+                            background: Rectangle {
+                                radius: 12
+                                color: place.current ? win.accentSoft : place.down || place.hovered ? win.pressed : "transparent"
+                                FocusRing { visible: place.visualFocus; anchors.margins: 0; radius: 12 }
+                            }
+                            contentItem: RowLayout {
+                                spacing: 12
+                                Icon { glyph: modelData.key; stroke: place.current ? win.ink : win.muted; Layout.leftMargin: 10 }
+                                Label {
+                                    text: place.text
+                                    font.pixelSize: 15
+                                    font.weight: place.current ? Font.DemiBold : Font.Normal
+                                    color: place.current ? win.ink : win.muted
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
                 id: nav
-                visible: win.page === "vault" || win.page === "settings"
+                visible: !win.wide && (win.page === "vault" || win.page === "settings")
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -592,65 +864,64 @@ ApplicationWindow {
                 }
             }
 
-            Popup {
+            Connections {
+                target: win
+                function onAddRequested() { addSheet.open(); otpPaste.field.forceActiveFocus() }
+            }
+
+            Sheet {
                 id: addSheet
-                modal: true
-                anchors.centerIn: Overlay.overlay
-                width: Math.min(win.width - 40, 420)
-                padding: 24
-                background: Rectangle { radius: 24; color: win.panel }
-                onClosed: { otpPaste.field.text = ""; keyName.text = "" }
-                ColumnLayout {
-                    width: parent.width
-                    spacing: 14
-                    Title { text: qsTr("Add to Vault") }
-                    Body {
-                        text: controller.qrScanner ? qsTr("Scan the QR code from your service, or paste its otpauth:// link or setup key.")
-                                                   : qsTr("Paste the otpauth:// link or setup key from your service.")
-                    }
-                    Pill {
-                        visible: controller.qrScanner
-                        text: qsTr("Scan QR code")
-                        filled: true
-                        onClicked: { addSheet.close(); win.scanFor = "account"; win.page = "scan" }
-                    }
-                    PasteField {
-                        id: otpPaste
-                        fieldName: "otpUri"
-                        pasteName: "otpPaste"
-                        placeholder: qsTr("otpauth:// link or setup key")
-                        onAccepted: addButton.clicked()
-                    }
-                    // A bare setup key carries no account name, so ask for one.
-                    Field {
-                        id: keyName
-                        objectName: "keyName"
-                        readonly property bool needed: otpPaste.field.text.trim() !== ""
-                                                       && !/^otpauth:/i.test(otpPaste.field.text.trim())
-                        visible: needed
-                        placeholderText: qsTr("Account name")
-                        onAccepted: addButton.clicked()
-                    }
-                    Pill {
-                        id: addButton
-                        objectName: "addAccountButton"
-                        text: qsTr("Add account")
-                        filled: !controller.qrScanner
-                        enabled: otpPaste.field.text.length > 0 && (!keyName.needed || keyName.text.trim() !== "")
-                        onClicked: if (keyName.needed ? controller.addKey(keyName.text, otpPaste.field.text)
-                                                      : controller.addAccount(otpPaste.field.text)) addSheet.close()
-                    }
-                    Pill { text: qsTr("Cancel"); quiet: true; onClicked: addSheet.close() }
+                objectName: "addSheet"
+                onAboutToShow: win.sheetOpen = true
+                onClosed: { win.sheetOpen = false; otpPaste.field.text = ""; keyName.text = "" }
+                Title { text: qsTr("Add to Vault") }
+                Body {
+                    text: controller.qrScanner ? qsTr("Scan the QR code from your service, or paste its otpauth:// link or setup key.")
+                                               : qsTr("Paste the otpauth:// link or setup key from your service.")
                 }
+                Pill {
+                    visible: controller.qrScanner
+                    text: qsTr("Scan QR code")
+                    filled: true
+                    onClicked: { addSheet.close(); win.scanFor = "account"; win.page = "scan" }
+                }
+                PasteField {
+                    id: otpPaste
+                    fieldName: "otpUri"
+                    pasteName: "otpPaste"
+                    placeholder: qsTr("otpauth:// link or setup key")
+                    onAccepted: addButton.clicked()
+                }
+                // A bare setup key carries no account name, so ask for one.
+                Field {
+                    id: keyName
+                    objectName: "keyName"
+                    readonly property bool needed: otpPaste.field.text.trim() !== ""
+                                                   && !/^otpauth:/i.test(otpPaste.field.text.trim())
+                    visible: needed
+                    placeholderText: qsTr("Account name")
+                    onAccepted: addButton.clicked()
+                }
+                Pill {
+                    id: addButton
+                    objectName: "addAccountButton"
+                    text: qsTr("Add account")
+                    filled: !controller.qrScanner
+                    enabled: otpPaste.field.text.length > 0 && (!keyName.needed || keyName.text.trim() !== "")
+                    onClicked: if (keyName.needed ? controller.addKey(keyName.text, otpPaste.field.text)
+                                                  : controller.addAccount(otpPaste.field.text)) addSheet.close()
+                }
+                Pill { text: qsTr("Cancel"); quiet: true; onClicked: addSheet.close() }
             }
 
             Component {
                 id: vaultPage
                 Scrolling {
-                    Brand { Layout.topMargin: 8 }
+                    Brand { visible: !win.wide; Layout.topMargin: 8 }
 
                     Card {
                         id: request
+                        Layout.maximumWidth: 560
                         visible: controller.challenge.purpose !== undefined
                         border.color: win.accent
                         border.width: 2
@@ -675,7 +946,14 @@ ApplicationWindow {
                             inputMethodHints: Qt.ImhDigitsOnly
                             font.pixelSize: 40
                             color: win.ink
+                            placeholderTextColor: win.muted
                             horizontalAlignment: TextInput.AlignHCenter
+                            background: Rectangle {
+                                radius: 14
+                                color: win.panel
+                                border.width: digits.activeFocus ? 2 : 1
+                                border.color: digits.activeFocus ? win.accent : win.line
+                            }
                             Layout.preferredWidth: 140
                             Layout.alignment: Qt.AlignHCenter
                         }
@@ -700,102 +978,141 @@ ApplicationWindow {
                     RowLayout {
                         Layout.topMargin: 8
                         Title { text: qsTr("Vault") }
+                        Pill {
+                            objectName: "addButtonWide"
+                            visible: win.wide
+                            text: qsTr("Add account")
+                            implicitHeight: 44
+                            Layout.fillWidth: false
+                            Layout.preferredWidth: 148
+                            onClicked: addSheet.open()
+                        }
                         RoundButton {
+                            id: plus
                             objectName: "addButton"
+                            visible: !win.wide
+                            Accessible.name: qsTr("Add account")
+                            Keys.onReturnPressed: clicked()
+                            Keys.onEnterPressed: clicked()
                             text: "+"
                             font.pixelSize: 34
                             implicitWidth: 48
                             implicitHeight: 48
                             palette.buttonText: win.accent
-                            background: Rectangle { radius: 24; color: parent.down ? win.pressed : win.panel; border.color: win.line }
+                            background: Rectangle {
+                                radius: 24
+                                color: plus.down ? win.pressed : win.panel
+                                border.color: win.line
+                                FocusRing { visible: plus.visualFocus; radius: height / 2 }
+                            }
                             onClicked: addSheet.open()
                         }
                     }
 
                     Card {
                         visible: controller.accounts.length === 0
+                        Layout.maximumWidth: 560
                         Title { text: qsTr("No accounts yet"); font.pixelSize: 18 }
-                        Body { text: qsTr("Tap + to add your first account.") }
+                        Body { text: win.wide ? qsTr("Choose Add account, or press Ctrl+N.") : qsTr("Tap + to add your first account.") }
                     }
 
-                    // Indexed so each card survives the per-second refresh, keeping press-and-hold working.
-                    Repeater {
-                        model: controller.accounts.length
-                        Card {
-                            tappable: true
-                            onTapped: controller.copyCode(acc.account.id)
-                            onHeld: {
-                                const id = acc.account.id
-                                confirm.ask(qsTr("Remove %1? Make sure you can still sign in without it.").arg(acc.account.title),
-                                            qsTr("Remove"), function () { controller.removeAccount(id) })
-                            }
-                            QtObject {
-                                id: acc
-                                readonly property var account: controller.accounts[index] || ({})
-                            }
-                            Label {
-                                text: acc.account.title || ""
-                                font.pixelSize: 18
-                                font.bold: true
-                                color: win.ink
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                            Label {
-                                objectName: "accountCode"
-                                readonly property bool unavailable: acc.account.requiresReenrolment === true
-                                text: unavailable ? qsTr("Unavailable") : (acc.account.code || "")
-                                font.pixelSize: unavailable ? 13 : 40
-                                font.bold: unavailable
-                                color: unavailable ? win.warning : win.ink
-                                textFormat: Text.PlainText
-                                // Unavailable is a warning state: a dot and the word on its tint.
-                                leftPadding: unavailable ? 26 : 0
-                                rightPadding: unavailable ? 10 : 0
-                                topPadding: unavailable ? 5 : 0
-                                bottomPadding: unavailable ? 5 : 0
-                                background: Rectangle { visible: parent.unavailable; radius: height / 2; color: win.warningSoft }
-                                Rectangle {
-                                    visible: parent.unavailable
-                                    x: 12
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 8
-                                    height: 8
-                                    radius: 4
-                                    color: win.warning
+                    Columns {
+                        id: accountGrid
+                        objectName: "accountGrid"
+                        most: 3
+                        // Indexed so each card survives the per-second refresh, keeping press-and-hold working.
+                        Repeater {
+                            id: cards
+                            function go(to) { if (itemAt(to)) itemAt(to).forceActiveFocus() }
+                            model: controller.accounts.length
+                            Card {
+                                objectName: "accountCard"
+                                tappable: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: acc.account.title || ""
+                                Accessible.onPressAction: tapped()
+                                Layout.fillWidth: false
+                                Layout.preferredWidth: accountGrid.cell
+                                Layout.alignment: Qt.AlignTop
+                                Keys.onLeftPressed: cards.go(index - 1)
+                                Keys.onRightPressed: cards.go(index + 1)
+                                Keys.onUpPressed: cards.go(index - accountGrid.columns)
+                                Keys.onDownPressed: cards.go(index + accountGrid.columns)
+                                onTapped: controller.copyCode(acc.account.id)
+                                onHeld: {
+                                    const id = acc.account.id
+                                    confirmation.ask(qsTr("Remove %1? Make sure you can still sign in without it.").arg(acc.account.title),
+                                                qsTr("Remove"), function () { controller.removeAccount(id) })
                                 }
-                            }
-                            Status {
-                                objectName: "accountShortKey"
-                                visible: acc.account.shortKey === true
-                                kind: "warning"
-                                word: qsTr("Short key: under 128 bits")
-                            }
-                            Label {
-                                objectName: "accountCodeHint"
-                                text: acc.account.requiresReenrolment
-                                      ? qsTr("This secret is too short. Set up two-step verification again with the account provider.")
-                                      : qsTr("Tap to copy · expires in %1 s").arg(acc.account.remaining || 0)
-                                font.pixelSize: 13
-                                color: win.muted
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                Layout.fillWidth: true
-                            }
-                            Rectangle {
-                                objectName: "accountCountdown"
-                                visible: !acc.account.requiresReenrolment
-                                Layout.fillWidth: true
-                                Layout.topMargin: 6
-                                height: 4
-                                radius: 2
-                                color: win.line
+                                QtObject {
+                                    id: acc
+                                    readonly property var account: controller.accounts[index] || ({})
+                                }
+                                Label {
+                                    objectName: "accountTitle"
+                                    text: acc.account.title || ""
+                                    font.pixelSize: 18
+                                    font.bold: true
+                                    color: win.ink
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    objectName: "accountCode"
+                                    readonly property bool unavailable: acc.account.requiresReenrolment === true
+                                    text: unavailable ? qsTr("Unavailable") : (acc.account.code || "")
+                                    font.pixelSize: unavailable ? 13 : 40
+                                    font.bold: unavailable
+                                    color: unavailable ? win.warning : win.ink
+                                    textFormat: Text.PlainText
+                                    // Unavailable is a warning state: a dot and the word on its tint.
+                                    leftPadding: unavailable ? 26 : 0
+                                    rightPadding: unavailable ? 10 : 0
+                                    topPadding: unavailable ? 5 : 0
+                                    bottomPadding: unavailable ? 5 : 0
+                                    background: Rectangle { visible: parent.unavailable; radius: height / 2; color: win.warningSoft }
+                                    Rectangle {
+                                        visible: parent.unavailable
+                                        x: 12
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 8
+                                        height: 8
+                                        radius: 4
+                                        color: win.warning
+                                    }
+                                }
+                                Status {
+                                    objectName: "accountShortKey"
+                                    visible: acc.account.shortKey === true
+                                    kind: "warning"
+                                    word: qsTr("Short key: under 128 bits")
+                                }
+                                Label {
+                                    objectName: "accountCodeHint"
+                                    text: acc.account.requiresReenrolment
+                                          ? qsTr("This secret is too short. Set up two-step verification again with the account provider.")
+                                          : (win.wide ? qsTr("Select to copy · expires in %1 s") : qsTr("Tap to copy · expires in %1 s")).arg(acc.account.remaining || 0)
+                                    font.pixelSize: 13
+                                    color: win.muted
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                }
                                 Rectangle {
-                                    height: parent.height
+                                    objectName: "accountCountdown"
+                                    visible: !acc.account.requiresReenrolment
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 6
+                                    height: 4
                                     radius: 2
-                                    color: win.accent
-                                    width: parent.width * (acc.account.remaining || 0) / (acc.account.period || 30)
+                                    color: win.line
+                                    Rectangle {
+                                        height: parent.height
+                                        radius: 2
+                                        color: win.accent
+                                        width: parent.width * (acc.account.remaining || 0) / (acc.account.period || 30)
+                                    }
                                 }
                             }
                         }
@@ -803,7 +1120,7 @@ ApplicationWindow {
 
                     Body {
                         visible: controller.accounts.length > 0
-                        text: qsTr("Hold a code to remove it.")
+                        text: win.wide ? qsTr("Hold a code to remove it, or select it with Tab and press Delete.") : qsTr("Hold a code to remove it.")
                         font.pixelSize: 13
                         horizontalAlignment: Text.AlignHCenter
                     }
@@ -813,88 +1130,112 @@ ApplicationWindow {
             Component {
                 id: settingsPage
                 Scrolling {
-                    Brand { Layout.topMargin: 8 }
+                    Brand { visible: !win.wide; Layout.topMargin: 8 }
                     Title { text: qsTr("Settings"); Layout.topMargin: 8 }
 
-                    Card {
-                        RowLayout {
-                            spacing: 10
-                            Title { text: qsTr("Push sign-in"); font.pixelSize: 18; Layout.fillWidth: false }
-                            Status { visible: controller.pairing.server !== undefined; kind: "success"; word: qsTr("Paired") }
-                            Item { Layout.fillWidth: true }
-                        }
-                        Body {
-                            text: controller.pairing.server !== undefined
-                                  ? qsTr("Paired with %1 as %2.").arg(controller.pairing.server)
-                                                                 .arg(controller.pairing.username || qsTr("unknown user"))
-                                  : qsTr("Approve %1 sign-ins on this phone with number matching.").arg(controller.identityName)
-                        }
-                        Pill {
-                            objectName: "connectButton"
-                            visible: controller.pairing.server === undefined
-                            text: qsTr("Connect your account")
-                            filled: true
-                            onClicked: win.page = "connect"
-                        }
-                        Pill {
-                            visible: controller.pairing.server !== undefined
-                            text: qsTr("Unpair")
-                            danger: true
-                            onClicked: confirm.ask(qsTr("Unpair this device? Sign-in requests will stop arriving here."),
-                                                   qsTr("Unpair"), function () { controller.unpair() })
-                        }
-                        RowLayout {
-                            spacing: 10
-                            Body { text: qsTr("Push"); font.pixelSize: 13; Layout.fillWidth: false }
-                            Status {
-                                objectName: "pushState"
-                                kind: controller.pushState === "ready" ? "success" : controller.pushState === "error" ? "danger" : "warning"
-                                word: controller.pushState === "ready" ? qsTr("Ready")
-                                    : controller.pushState === "error" ? qsTr("Error") : qsTr("Waiting")
+                    Columns {
+                        id: settingsGrid
+                        ColumnLayout {
+                            spacing: 16
+                            Layout.preferredWidth: settingsGrid.cell
+                            Layout.alignment: Qt.AlignTop
+                            Card {
+                                RowLayout {
+                                    spacing: 10
+                                    Title { text: qsTr("Push sign-in"); font.pixelSize: 18; Layout.fillWidth: false }
+                                    Status { visible: controller.pairing.server !== undefined; kind: "success"; word: qsTr("Paired") }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Body {
+                                    text: controller.pairing.server !== undefined
+                                          ? qsTr("Paired with %1 as %2.").arg(controller.pairing.server)
+                                                                         .arg(controller.pairing.username || qsTr("unknown user"))
+                                          : qsTr("Approve %1 sign-ins on this device with number matching.").arg(controller.identityName)
+                                }
+                                Pill {
+                                    objectName: "connectButton"
+                                    visible: controller.pairing.server === undefined
+                                    text: qsTr("Connect your account")
+                                    filled: true
+                                    onClicked: win.page = "connect"
+                                }
+                                Pill {
+                                    visible: controller.pairing.server !== undefined
+                                    text: qsTr("Unpair")
+                                    danger: true
+                                    onClicked: confirmation.ask(qsTr("Unpair this device? Sign-in requests will stop arriving here."),
+                                                           qsTr("Unpair"), function () { controller.unpair() })
+                                }
+                                RowLayout {
+                                    spacing: 10
+                                    Body { text: qsTr("Push"); font.pixelSize: 13; Layout.fillWidth: false }
+                                    Status {
+                                        objectName: "pushState"
+                                        kind: controller.pushState === "ready" ? "success" : controller.pushState === "error" ? "danger" : "warning"
+                                        word: controller.pushState === "ready" ? qsTr("Ready")
+                                            : controller.pushState === "error" ? qsTr("Error") : qsTr("Waiting")
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Body { visible: controller.pushState === "error"; text: controller.pushStatus; font.pixelSize: 13 }
                             }
-                            Item { Layout.fillWidth: true }
-                        }
-                        Body { visible: controller.pushState === "error"; text: controller.pushStatus; font.pixelSize: 13 }
-                    }
 
-                    Card {
-                        Title { text: qsTr("Appearance"); font.pixelSize: 18 }
-                        ValueRow {
-                            objectName: "appearanceButton"
-                            text: qsTr("Theme")
-                            value: (theme.mode === "system" ? qsTr("%1, following the system") : "%1").arg(theme.halfName)
-                            onClicked: win.page = "appearance"
-                        }
-                    }
-
-                    Card {
-                        Title { text: qsTr("Security"); font.pixelSize: 18 }
-                        Body {
-                            text: qsTr("%1 locks when it leaves the screen. Five wrong passcodes in a row erase its data.").arg(controller.brandName)
-                        }
-                    }
-
-                    Card {
-                        RowLayout {
-                            spacing: 10
-                            Title { text: qsTr("About"); font.pixelSize: 18; Layout.fillWidth: false }
-                            Label {
-                                visible: Qt.application.version !== ""
-                                text: "v" + Qt.application.version
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
-                                color: win.muted
-                                leftPadding: 10
-                                rightPadding: 10
-                                topPadding: 3
-                                bottomPadding: 3
-                                background: Rectangle { radius: height / 2; color: "transparent"; border.color: win.line }
+                            Card {
+                                Title { text: qsTr("Appearance"); font.pixelSize: 18 }
+                                ValueRow {
+                                    objectName: "appearanceButton"
+                                    text: qsTr("Theme")
+                                    value: (theme.mode === "system" ? qsTr("%1 (system)") : "%1").arg(theme.halfName)
+                                    onClicked: win.page = "appearance"
+                                }
                             }
-                            Item { Layout.fillWidth: true }
                         }
-                        Body { text: qsTr("Developed by Busnes.app\n© 2026 · Licensed under the MIT License") }
-                        Pill { text: qsTr("Licenses"); onClicked: win.page = "about" }
+                        ColumnLayout {
+                            spacing: 16
+                            Layout.preferredWidth: settingsGrid.cell
+                            Layout.alignment: Qt.AlignTop
+                            Card {
+                                Title { text: qsTr("Security"); font.pixelSize: 18 }
+                                Body {
+                                    text: qsTr("%1 locks as soon as you leave it. Five wrong passcodes in a row erase its data.").arg(controller.brandName)
+                                }
+                            }
+
+                            Card {
+                                visible: win.width >= 960
+                                Title { text: qsTr("Keyboard"); font.pixelSize: 18 }
+                                Shortcuts { what: qsTr("Add an account"); keys: "Ctrl+N" }
+                                Shortcuts { what: qsTr("Vault"); keys: "Ctrl+1" }
+                                Shortcuts { what: qsTr("Settings"); keys: "Ctrl+2" }
+                                Shortcuts { what: qsTr("Back"); keys: "Esc" }
+                                Shortcuts { what: qsTr("Lock"); keys: "Ctrl+L" }
+                                Shortcuts { what: qsTr("Quit"); keys: "Ctrl+Q" }
+                            }
+
+                            Card {
+                                RowLayout {
+                                    spacing: 10
+                                    Title { text: qsTr("About"); font.pixelSize: 18; Layout.fillWidth: false }
+                                    Label {
+                                        visible: Qt.application.version !== ""
+                                        text: "v" + Qt.application.version
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        color: win.muted
+                                        leftPadding: 10
+                                        rightPadding: 10
+                                        topPadding: 3
+                                        bottomPadding: 3
+                                        background: Rectangle { radius: height / 2; color: "transparent"; border.color: win.line }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Body { text: qsTr("Developed by Busnes.app\n© 2026 · Licensed under the MIT License") }
+                                Pill { text: qsTr("Licenses"); onClicked: win.page = "about" }
+                            }
+                        }
                     }
+                    LegalFooter {}
                 }
             }
 
@@ -908,53 +1249,65 @@ ApplicationWindow {
                         Title { text: qsTr("Appearance") }
                     }
 
-                    Card {
-                        Title { text: qsTr("Light or dark"); font.pixelSize: 18 }
+                    Columns {
+                        id: appearanceGrid
                         ColumnLayout {
-                            spacing: 0
-                            Layout.fillWidth: true
-                            Repeater {
-                                model: [{ key: "system", label: qsTr("System"), detail: qsTr("Follow the phone's setting") },
-                                        { key: "light", label: qsTr("Light"), detail: "" },
-                                        { key: "dark", label: qsTr("Dark"), detail: "" }]
-                                Choice {
-                                    objectName: "mode_" + modelData.key
-                                    label: modelData.label
-                                    detail: modelData.detail
-                                    checked: theme.mode === modelData.key
-                                    onPicked: theme.mode = modelData.key
+                            spacing: 16
+                            Layout.preferredWidth: appearanceGrid.cell
+                            Layout.alignment: Qt.AlignTop
+                            Card {
+                                Title { text: qsTr("Light or dark"); font.pixelSize: 18 }
+                                ColumnLayout {
+                                    spacing: 0
+                                    Layout.fillWidth: true
+                                    Repeater {
+                                        model: [{ key: "system", label: qsTr("System"), detail: qsTr("Follow this device's setting") },
+                                                { key: "light", label: qsTr("Light"), detail: "" },
+                                                { key: "dark", label: qsTr("Dark"), detail: "" }]
+                                        Choice {
+                                            objectName: "mode_" + modelData.key
+                                            label: modelData.label
+                                            detail: modelData.detail
+                                            checked: theme.mode === modelData.key
+                                            onPicked: theme.mode = modelData.key
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-
-                    Card {
-                        Title { text: qsTr("Theme"); font.pixelSize: 18 }
-                        Body { text: qsTr("Each theme has a light and a dark half."); font.pixelSize: 13 }
                         ColumnLayout {
-                            spacing: 0
-                            Layout.fillWidth: true
-                            Repeater {
-                                model: theme.pairs
-                                Choice {
-                                    objectName: "pair_" + modelData.id
-                                    label: modelData.name
-                                    checked: theme.pair === modelData.id
-                                    onPicked: theme.pair = modelData.id
+                            spacing: 16
+                            Layout.preferredWidth: appearanceGrid.cell
+                            Layout.alignment: Qt.AlignTop
+                            Card {
+                                Title { text: qsTr("Theme"); font.pixelSize: 18 }
+                                Body { text: qsTr("Each theme has a light and a dark half."); font.pixelSize: 13 }
+                                ColumnLayout {
+                                    spacing: 0
+                                    Layout.fillWidth: true
                                     Repeater {
-                                        model: [[modelData.lightBg, modelData.lightAccent], [modelData.darkBg, modelData.darkAccent]]
-                                        Rectangle {
-                                            width: 30
-                                            height: 30
-                                            radius: 15
-                                            color: modelData[0]
-                                            border.color: win.line
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 12
-                                                height: 12
-                                                radius: 6
-                                                color: modelData[1]
+                                        model: theme.pairs
+                                        Choice {
+                                            objectName: "pair_" + modelData.id
+                                            label: modelData.name
+                                            checked: theme.pair === modelData.id
+                                            onPicked: theme.pair = modelData.id
+                                            Repeater {
+                                                model: [[modelData.lightBg, modelData.lightAccent], [modelData.darkBg, modelData.darkAccent]]
+                                                Rectangle {
+                                                    width: 30
+                                                    height: 30
+                                                    radius: 15
+                                                    color: modelData[0]
+                                                    border.color: win.line
+                                                    Rectangle {
+                                                        anchors.centerIn: parent
+                                                        width: 12
+                                                        height: 12
+                                                        radius: 6
+                                                        color: modelData[1]
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -968,6 +1321,7 @@ ApplicationWindow {
             Component {
                 id: aboutPage
                 Scrolling {
+                    maxWidth: 720
                     RowLayout {
                         spacing: 2
                         Layout.fillWidth: true
@@ -1029,8 +1383,10 @@ ApplicationWindow {
             Component {
                 id: connectPage
                 Scrolling {
+                    fill: true
+                    maxWidth: win.wide ? 480 : 1152
                     Back { onClicked: win.page = "settings" }
-                    Brand { Layout.alignment: Qt.AlignHCenter; size: 36; Layout.bottomMargin: 16 }
+                    Brand { visible: !win.wide; Layout.alignment: Qt.AlignHCenter; size: 36; Layout.bottomMargin: 16 }
                     Title { text: qsTr("Connect your account"); font.pixelSize: 24 }
                     Body { text: qsTr("In %1, open Devices and create a pairing code. It is valid for 90 seconds.").arg(controller.identityName) }
                     Pill {
@@ -1063,6 +1419,8 @@ ApplicationWindow {
                         onClicked: { controller.pair(pairPaste.field.text); pairPaste.field.text = "" }
                     }
                     BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
+                    Item { Layout.fillHeight: true }
+                    LegalFooter {}
                 }
             }
 
