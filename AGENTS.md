@@ -79,7 +79,7 @@ CredentialProvider) are not ported.
   for it with the configuration's own optimisation flags: glibc fortifies only when
   optimising, and GCC on Debian/Ubuntu sets the level from those flags alone, so an
   unoptimised probe misses it and the fallback define lowers it.
-- Code scanning (`.github/workflows/codeql.yml`): CodeQL on the C++ from a Qt 6 build, and on the workflows; push, pull request and weekly.
+- Code scanning (`.github/workflows/codeql.yml`): CodeQL on the C++ from a Qt 6 build, and on the workflows; push to `master`, pull requests to any base, and weekly.
 
 # Engineering principles
 

@@ -3,9 +3,10 @@ name: CodeQL
 on:
   push:
     branches: [master]
+  # Any base: a stacked pull request is analysed before it is retargeted to master. Not `edited`, which
+  # would also cancel or replace a run whenever a title changes.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [master]
   schedule:
     - cron: "17 6 * * 1"
 
