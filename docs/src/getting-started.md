@@ -2,15 +2,16 @@
 
 ## Install and unlock
 
-On Ubuntu Touch, install the arm64 click package from this project's releases. On Nura or a Linux desktop, use the signed Flatpak repository described in the product reference. Set a strong passphrase when creating the vault: Linux has no hardware keystore protecting it from offline guesses.
+On Ubuntu Touch, install the arm64 click package from this project's releases. On Nura, use the signed Flatpak repository described in the product reference. Set a strong passphrase when creating the vault: Linux has no hardware keystore protecting it from offline guesses.
 
-## Connect your Krotri Account
+## Connect Krotri Account or your own server
 
 1. On Nura, install a UnifiedPush distributor first. Ubuntu Touch uses Ubuntu Push.
 2. In Krotri Account, open **Devices** and create a pairing code.
 3. In Krotri Auth, open **Settings**, then **Connect your account**.
-4. On Ubuntu Touch, scan the QR code. On a desktop, copy the pairing code from the browser. On Nura, copy its text using another QR app, choose **Enter code manually**, then **Paste and Pair**.
+4. On Ubuntu Touch, scan the QR code. On Nura, copy its text using another QR app, choose **Enter code manually**, then **Paste and Pair**.
+5. Check the server and account that Krotri Auth shows, then choose **Connect**. Refuse a server you do not recognise.
 
-On a desktop, Krotri Auth locks when you go to the browser for the code, so unlock it and open **Connect your account** again before pasting.
+For a self-hosted Ky server, choose **Self-hosted Ky server** on the connect page and create the code under **Devices** on your own server. The code holds the server's address, which must be https.
 
 Complete pairing within 90 seconds. Test a sign-in while you still have an alternative way into the account.

@@ -50,8 +50,7 @@
   "Erase <brand name> and start over". The lock page shows the tries left once one has failed.
   A failure time in the future (the clock went back) is moved to now. Creating a
   passcode saves zero failures before the vault is written.
-- The app locks whenever it leaves the foreground, on a desktop too: any other window taking
-  the focus locks it. `lock()` bumps an epoch; a key derivation
+- The app locks whenever it leaves the foreground. `lock()` bumps an epoch; a key derivation
   that finishes in an older epoch never opens the vault. An unanswered push request is
   requeued, still encrypted, and re-checked on the next unlock. A challenge ID the server
   has answered is never shown again until it expires, and its queued copy is dropped; 429,
@@ -69,7 +68,12 @@
   the Krotri icons beside it are rendered from its `icon.svg` (the click icon is full-bleed), the Ky ones are KyAuth's. Never hard-code a brand name in QML or C++.
   IDs, binary, D-Bus names and data paths are identical in both. Signed-out pages, connect and
   settings end with `LegalFooter`; the Ky build has no legal links. No page asks for a server
-  address: the pairing code carries it, in both brands.
+  address: the pairing code carries it.
+- Servers (owner, 2026-12-22): both brands pair with any valid https server; the Krotri build must
+  not refuse self-hosted Ky servers. Its connect page offers Krotri Account first, then a self-hosted
+  Ky server, which only changes the instructions. `askToPair` shows the code's own origin
+  (`Controller::readPairing`, ASCII host) and account, and `pair()` runs only once confirmed. Call a
+  server Krotri Account only when its host ends in `.krotri.app`; otherwise name its origin.
 - Look (`src/app/theme.cpp`, ky-ui 0.22.0): six light/dark pairs per brand (Heather for krotri or
   Busnes for ky, then Matter, Keystone, Forest, Damson, Nord), the brand's own by default, plus
   System (default), Light or Dark. The choice lives in `theme.ini` in the config dir, never in
@@ -79,13 +83,12 @@
   else the XDG portal's `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,
   warning and success are never the accent and always show a dot and a word; `tests/test_theme.cpp`
   ports ky-ui's `check-status-colours.mjs` gate. Copy new values from ky-ui, do not invent them.
-- Layouts (`qml/Main.qml`): `win.wide` (720 px, or a phone on its side) swaps the bottom tabs for
-  the rail and lets `Columns` place cards side by side; the upright phone layout has no rail and no
-  desktop wording. Pages use `Scrolling` and dialogs use `Sheet`: both scroll when short and reveal
-  the focused item, which is what keeps a field above an on-screen keyboard. Every control is
-  reachable by Tab, shows `FocusRing`, answers Enter, and is at least 44 px. Nothing may need hover,
-  a right click or a tray icon. Do not declare properties where a `Card` or `Sheet` is used: Qt 5.15
-  then drops its layout.
+- Phones only (owner, 2026-12-22): no desktop layout, window size or shortcuts, and no desktop claim
+  in docs or metadata. `win.sideways` moves the tabs to the left edge on a phone on its side; that is
+  the only other layout. Pages use `Scrolling` and dialogs use `Sheet`: both scroll when short and
+  reveal the focused item, which keeps a field above an on-screen keyboard. Every control is at least
+  44 px, reachable by Tab, shows `FocusRing` and answers Enter. Do not declare properties where a
+  `Card`, `Scrolling` or `Sheet` is used: Qt 5.15 then drops its layout.
 - Type and shell: the suite face Space Grotesk (`fonts/Space_Grotesk`, OFL) is compiled into
   `qml.qrc` and registered by `ky::theme::loadBundledFonts()` before QML loads, as KyPost for
   Linux does; every package installs `SpaceGrotesk-OFL.txt`. QML follows the suite shell rules:

@@ -1,21 +1,19 @@
-# Krotri Auth for Linux phones and desktops
+# Krotri Auth for Linux phones
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15920/badge)](https://www.bestpractices.dev/projects/15920)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Busnes-app/KyAuth-Linux/badge)](https://scorecard.dev/viewer/?uri=github.com/Busnes-app/KyAuth-Linux)
 
-Authenticator codes and Krotri Account push sign-in approvals for **Nura** (postmarketOS),
-**Ubuntu Touch** and Linux desktops. A port of [Krotri Auth for Android](https://github.com/Busnes-app/KyAuth-android).
+Authenticator codes and Krotri Account push sign-in approvals for **Nura** (postmarketOS) and
+**Ubuntu Touch**. A port of [Krotri Auth for Android](https://github.com/Busnes-app/KyAuth-android).
 
 - **Codes:** TOTP (RFC 6238; SHA-1, SHA-256 and SHA-512; 6 to 8 digits). Scan the
   account's QR code (Ubuntu Touch), paste its `otpauth://totp/` link, or type its setup key
   and a name. An account already
   in the vault is refused.
-- **Push sign-in:** pair with Krotri Account once. Each sign-in then arrives on the device, and you
+- **Push sign-in:** pair once with Krotri Account, or with a self-hosted Ky server. Each sign-in then arrives on the phone, and you
   approve it by typing the two-digit number shown on the sign-in screen.
 - **Passcode lock:** a passcode encrypts everything. The app locks as soon as it leaves the
-  screen, or on a desktop as soon as another window takes the focus.
-- **One app, two layouts:** tabs below on a phone held upright; a side rail, cards in columns and
-  [keyboard shortcuts](docs/src/using.md#on-a-desktop) in a wide window or on a phone on its side.
+  screen.
 
 ## Independent use and prerequisites
 
@@ -32,10 +30,10 @@ the new code there, then explicitly remove the old entry when it is no longer ne
 Do not pad or otherwise change the old secret yourself: it must match the provider.
 This update does not rewrite or remove old accounts or change the vault format.
 
-For push MFA you additionally need a compatible HTTPS Krotri Account server and the transport
+For push MFA you additionally need a Krotri Account or a compatible HTTPS Ky server (KyIdentity) of your own, and the transport
 for your platform. Linux device sign-on for other apps is not implemented.
 
-The code supports Nura/postmarketOS and Ubuntu Touch, plus Linux desktop evaluation.
+The code supports Nura/postmarketOS and Ubuntu Touch phones. It is not a desktop app.
 Source/CI tests exercise protocol vectors and UI components; they do not establish real
 phone background delivery, camera behavior or a store release. Verify those on your target.
 
@@ -61,10 +59,12 @@ or tailnet needs `KYIDENTITY_ALLOW_PRIVATE_CALLBACKS=true` on the server.
 
 ## Pairing
 
-1. In Krotri Account, open Devices and create a pairing code. It expires after 90 seconds.
+1. In Krotri Account, or on your self-hosted Ky server, open Devices and create a pairing code. It
+   expires after 90 seconds and carries the server's address.
 2. In Krotri Auth, open Settings, then Connect your account.
 3. On Ubuntu Touch, tap Scan QR code. On Nura, scan the code with a QR app such as
    Megapixels, copy the text, tap Enter code manually, then Paste and Pair.
+4. Check the server and account shown, then choose Connect. Nothing is sent before that.
 
 Krotri Auth scans with QZXing, which Ubuntu Touch ships; the click build requires it. Qt 6 builds
 have no scanner, because QZXing's camera filter is Qt 5 only.
@@ -114,7 +114,7 @@ Flatpak commands below have nothing to install; use [Build](#build) instead.
 [latest release](https://github.com/Busnes-app/KyAuth-Linux/releases/latest) and open it on the
 phone.
 
-**Nura and Linux desktops:** add Krotri Auth's signed Flatpak repository once; `flatpak update` then
+**Nura:** add Krotri Auth's signed Flatpak repository once; `flatpak update` then
 keeps it current.
 
 ```sh
@@ -140,7 +140,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 Two brands build from this source. `-DKY_BRAND=krotri` (the default) is Krotri Auth, with the
-Heather theme. `-DKY_BRAND=ky` is KyAuth for self-hosted servers, with the Busnes theme. The app
+Heather theme. `-DKY_BRAND=ky` is KyAuth, with the Busnes theme. Both pair with any https Ky server. The app
 ID, binary, D-Bus names and stored data are the same in both, so one replaces the other in place.
 The names come from `packaging/brand/<brand>/brand-build.json`, through `cmake/brand.cmake`. For
 a KyAuth Flatpak, change `KY_BRAND` in `packaging/flatpak/app.busnes.kyauth.yaml`.
@@ -168,7 +168,7 @@ system services.
 
 ## License
 
-Krotri Auth for Linux is released under the [MIT License](LICENSE.txt). It bundles the
+Krotri Auth for Linux phones is released under the [MIT License](LICENSE.txt). It bundles the
 Space Grotesk typeface under the [SIL Open Font License 1.1](fonts/Space_Grotesk/OFL.txt).
 
 [![OctoCounts](https://api.octocounts.com/badge/Busnes-app/KyAuth-Linux/branch/master)](https://octocounts.com/github/Busnes-app/KyAuth-Linux/tree/master)
