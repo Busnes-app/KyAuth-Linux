@@ -418,6 +418,10 @@ ApplicationWindow {
         id: scroll
         default property alias content: column.data
         property bool fill: false   // at least as tall as the page, so that its footer sits at the bottom
+        // Not a binding: on Qt 5.15 a layout settles its implicit height while it is read or
+        // resized, which makes any binding on it a loop.
+        function fit() { column.height = Math.max(column.implicitHeight, fill ? availableHeight : 0) }
+        onAvailableHeightChanged: fit()
         contentWidth: availableWidth
         contentHeight: column.height
         topPadding: 20
@@ -427,7 +431,8 @@ ApplicationWindow {
             id: column
             x: 20
             width: scroll.availableWidth - 40
-            height: scroll.fill ? Math.max(implicitHeight, scroll.availableHeight) : implicitHeight
+            onImplicitHeightChanged: scroll.fit()
+            Component.onCompleted: scroll.fit()
             spacing: 16
         }
         // Its own function: Qt.callLater drops all but the last call of a shared one.
@@ -447,9 +452,7 @@ ApplicationWindow {
         focus: true
         anchors.centerIn: Overlay.overlay
         width: Math.min(win.width - 40, 420)
-        // Told by the column: on Qt 5.15 a layout settles its implicit height while it is read, so
-        // a binding that reads it here is a loop.
-        property real contentTall: 0
+        property real contentTall: 0   // told by the column: see Scrolling.fit
         height: Math.min(contentTall + 48, win.height - 24)
         padding: 24
         background: Rectangle { radius: 24; color: win.panel; border.color: win.line }
