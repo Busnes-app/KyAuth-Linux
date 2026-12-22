@@ -1,19 +1,21 @@
-# Krotri Auth for Linux phones
+# Krotri Auth for Linux phones and desktops
 
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15920/badge)](https://www.bestpractices.dev/projects/15920)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Busnes-app/KyAuth-Linux/badge)](https://scorecard.dev/viewer/?uri=github.com/Busnes-app/KyAuth-Linux)
 
-Authenticator codes and Krotri Account push sign-in approvals for **Nura** (postmarketOS) and
-**Ubuntu Touch**. A port of [Krotri Auth for Android](https://github.com/Busnes-app/KyAuth-android).
+Authenticator codes and Krotri Account push sign-in approvals for **Nura** (postmarketOS),
+**Ubuntu Touch** and Linux desktops. A port of [Krotri Auth for Android](https://github.com/Busnes-app/KyAuth-android).
 
 - **Codes:** TOTP (RFC 6238; SHA-1, SHA-256 and SHA-512; 6 to 8 digits). Scan the
   account's QR code (Ubuntu Touch), paste its `otpauth://totp/` link, or type its setup key
   and a name. An account already
   in the vault is refused.
-- **Push sign-in:** pair with Krotri Account once. Each sign-in then arrives on the phone, and you
+- **Push sign-in:** pair with Krotri Account once. Each sign-in then arrives on the device, and you
   approve it by typing the two-digit number shown on the sign-in screen.
 - **Passcode lock:** a passcode encrypts everything. The app locks as soon as it leaves the
-  screen.
+  screen, or on a desktop as soon as another window takes the focus.
+- **One app, two layouts:** tabs below on a phone held upright; a side rail, cards in columns and
+  [keyboard shortcuts](docs/src/using.md#on-a-desktop) in a wide window or on a phone on its side.
 
 ## Independent use and prerequisites
 
@@ -127,7 +129,7 @@ Or install `kyauth-<arch>.flatpak` from the release; it updates from the same re
 ## Build
 
 You need Qt 5.15 or Qt 6 (Core, Network, Gui, Qml, Quick, QuickControls2, DBus, Test),
-OpenSSL 3, CMake 3.16 or later, and `dbus-run-session` (the `dbus-daemon` package)
+OpenSSL 3, CMake 3.19 or later, and `dbus-run-session` (the `dbus-daemon` package)
 for tests. On Qt 5, QZXing and Qt Multimedia add QR scanning when
 found.
 
@@ -136,6 +138,12 @@ cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+Two brands build from this source. `-DKY_BRAND=krotri` (the default) is Krotri Auth, with the
+Heather theme. `-DKY_BRAND=ky` is KyAuth for self-hosted servers, with the Busnes theme. The app
+ID, binary, D-Bus names and stored data are the same in both, so one replaces the other in place.
+The names come from `packaging/brand/<brand>/brand-build.json`, through `cmake/brand.cmake`. For
+a KyAuth Flatpak, change `KY_BRAND` in `packaging/flatpak/app.busnes.kyauth.yaml`.
 
 **Nura:** run `sudo cmake --install build`. This installs the binary, the desktop entry, the
 icon, and the D-Bus activation file the distributor uses to start Krotri Auth.
@@ -160,7 +168,7 @@ system services.
 
 ## License
 
-Krotri Auth for Linux phones is released under the [MIT License](LICENSE.txt). It bundles the
+Krotri Auth for Linux is released under the [MIT License](LICENSE.txt). It bundles the
 Space Grotesk typeface under the [SIL Open Font License 1.1](fonts/Space_Grotesk/OFL.txt).
 
 [![OctoCounts](https://api.octocounts.com/badge/Busnes-app/KyAuth-Linux/branch/master)](https://octocounts.com/github/Busnes-app/KyAuth-Linux/tree/master)

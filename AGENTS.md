@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Linux phone port of `kyauth-android`: TOTP codes, KyIdentity Push MFA (approve/deny with
+Linux phone and desktop port of `kyauth-android`: TOTP codes, KyIdentity Push MFA (approve/deny with
 number matching) and a passcode lock. One Qt/QML + C++ codebase for two targets:
 
 - **Nura** (postmarketOS, renamed 2026-09-27): native install; push through a UnifiedPush
@@ -20,6 +20,8 @@ CredentialProvider) are not ported.
 
 - Build and test: `cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && ctest --test-dir build`.
 - Ubuntu Touch click: `clickable build --arch arm64 --accept-review-errors` (Clickable >= 8.9).
+- `-DKY_BRAND=krotri|ky` picks the brand (default `krotri`); test both when touching themes, names or
+  packaging. Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
 - moc cannot parse raw string literals containing `//` or `)`; use ordinary literals in
   `Q_OBJECT` files.
 
@@ -32,7 +34,8 @@ CredentialProvider) are not ported.
 - `ctest`: core vectors (RFC 8291, RFC 7914, RFC 6238, KyAuth-Android golden strings);
   `controller`, which drives `Controller` through a `request()` override (no network) for the
   lock, save-failure, push-requeue, refresh and pairing-proof rules, plus the real QML for request binding and
-  the appearance page; `theme`, the ky-ui status colour gate (180 checks) and saved-choice
+  the appearance page, every page at phone and desktop sizes (`everyPageFits`: nothing off the side,
+  44 px controls; `KYAUTH_TEST_CAPTURE_DIR=<dir>` saves screenshots) and the keyboard; `theme`, the ky-ui status colour gate (180 checks) and saved-choice
   migration; and `qml_smoke`, which drives the real QML through setup, add account, every
   page, every theme half and lock and fails on any
   QML warning.
