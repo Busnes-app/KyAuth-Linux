@@ -279,7 +279,7 @@ private slots:
         setUp(c);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(window);
-        QCOMPARE(window->property("bg").value<QColor>(), QColor(QStringLiteral("#f8f6f0")));
+        QCOMPARE(window->property("bg").value<QColor>(), QColor(QStringLiteral("#f3f4f7")));
         std::function<QQuickItem *(QQuickItem *, const QString &)> findItem;
         findItem = [&findItem](QQuickItem *item, const QString &name) -> QQuickItem * {
             if (item->objectName() == name)
@@ -292,7 +292,7 @@ private slots:
         window->setProperty("page", QStringLiteral("settings"));
         QQuickItem *connect = nullptr;
         QTRY_VERIFY((connect = findItem(window->contentItem(), QStringLiteral("connectButton"))));
-        // A filled button's label is the half's on-accent colour (white on Busnes Light).
+        // A filled button's label is the half's on-accent colour (white on Heather Light).
         QCOMPARE(connect->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  QColor(QStringLiteral("#ffffff")));
         window->setProperty("page", QStringLiteral("appearance"));

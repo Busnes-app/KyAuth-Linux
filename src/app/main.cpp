@@ -74,7 +74,7 @@ void runSmokeTest(Controller &c, Theme &theme, QGuiApplication &app, QObject *ro
                     theme.setPair(pair.toMap().value(QStringLiteral("id")).toString());
                     theme.setMode(QLatin1String(mode));
                 }
-            theme.setPair(QStringLiteral("busnes-pair"));
+            theme.setPair(QStringLiteral("heather-pair"));
             theme.setMode(QStringLiteral("system"));
         });
         QTimer::singleShot(2400, &app, [&c, &app, item] {

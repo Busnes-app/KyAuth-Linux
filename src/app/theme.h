@@ -10,7 +10,7 @@ class QDBusVariant;
 
 namespace ky::theme {
 
-// One half of a suite pair, ported from ky-ui 0.11.0 (`src/themes.js`, `src/tokens.css`).
+// One half of a suite pair, ported from ky-ui 0.22.0 (`src/themes.js`, `src/tokens.css`).
 struct Half {
     QString id, name, pair;
     bool dark;
@@ -33,7 +33,8 @@ const QList<Pair> &pairs();
 const Half &half(const QString &pairId, bool dark);
 
 // A saved pair keeps its mode. A saved half ID, name or alias selects its pair with that half
-// forced (Busnes Light -> Busnes, Light). Anything else, including removed palettes, is Busnes
+// forced (Forest Dark -> Forest, Dark). Heather took the place of Busnes, so a saved Busnes becomes
+// Heather and keeps its mode. Anything else, including removed palettes, is Heather
 // following the system.
 Choice migrate(const QString &saved, const QString &mode = {});
 

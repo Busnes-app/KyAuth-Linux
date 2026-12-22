@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the display names from packaging/brand-build.json into the C++ header and the packaging.
 
-packaging/brand-build.json is ky-ui's generated build input (`node <ky-ui>/scripts/brand.mjs
+packaging/brand-build.json is ky-ui's generated build input for the Krotri profile (`KY_BRAND=krotri node <ky-ui>/scripts/brand.mjs
 [brand.json] > packaging/brand-build.json`, Node 26). Run this from anywhere and commit what it
 writes; `--check` fails if anything is stale. App IDs, the click name, D-Bus names, the binary and
 the data directory are not names and stay as they are."""
