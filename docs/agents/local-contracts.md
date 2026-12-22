@@ -62,11 +62,12 @@
   through `saveVault(before)`, which restores the in-memory data if the write fails.
 - The UnifiedPush connector accepts calls only with its token and only from the current owner
   of the chosen distributor's bus name.
-- Look (`src/app/theme.cpp`, ky-ui 0.11.0): six light/dark pairs (Busnes, Matter, Ocean, Forest,
-  Ky, Nord), Busnes by default, plus System (default), Light or Dark. The choice lives in
+- Look (`src/app/theme.cpp`, ky-ui 0.22.0 `pairsForBrand('krotri')`): six light/dark pairs (Heather, Matter,
+  Keystone, Forest, Damson, Nord), Heather by default, plus System (default), Light or Dark. The choice lives in
   `theme.ini` in the config dir, never in `vault.json` or `state.json`, and survives an erase.
-  A stored half becomes its pair with that half forced; anything removed or unknown becomes
-  Busnes following the system. System dark comes from Qt >= 6.5, else the XDG portal's
+  A stored half becomes its pair with that half forced; a stored Busnes becomes Heather and
+  keeps its mode; anything removed or unknown becomes Heather following the system. Icons are the
+  Krotri mark on Heather, rendered from `packaging/icon.svg` (the click icon is full-bleed). System dark comes from Qt >= 6.5, else the XDG portal's
   `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,
   warning and success are never the accent and always show a dot and a word; `tests/test_theme.cpp`
   ports ky-ui's `check-status-colours.mjs` gate. Copy new values from ky-ui, do not invent them.

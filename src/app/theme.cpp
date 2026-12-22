@@ -43,13 +43,12 @@ Half make(const char *id, const char *name, const char *pair, bool dark, const c
 const QHash<QString, QStringList> &aliases()
 {
     static const QHash<QString, QStringList> a{
+        // Heather, Krotri's own pair, took the place of Busnes.
+        {QStringLiteral("heather-light"), {QStringLiteral("busnes-light"), QStringLiteral("Busnes Light")}},
+        {QStringLiteral("heather-dark"), {QStringLiteral("busnes-dark"), QStringLiteral("Busnes Dark")}},
         {QStringLiteral("light-matter"), {QStringLiteral("Light Matter")}},
         {QStringLiteral("dark-matter"), {QStringLiteral("Dark Matter"), QStringLiteral("Current")}},
-        {QStringLiteral("white-cliffs"), {QStringLiteral("White Cliffs"), QStringLiteral("Cliffs")}},
-        {QStringLiteral("ocean"), {QStringLiteral("Ocean")}},
         {QStringLiteral("forest"), {QStringLiteral("Forest")}},
-        {QStringLiteral("polished-ky"), {QStringLiteral("Polished Ky")}},
-        {QStringLiteral("patina-ky"), {QStringLiteral("Patina Ky"), QStringLiteral("patina"), QStringLiteral("Patina Ky (base)")}},
         {QStringLiteral("paper"), {QStringLiteral("Paper Clean")}},
         {QStringLiteral("nord"), {QStringLiteral("Nord"), QStringLiteral("Nord Slate")}},
     };
@@ -65,29 +64,30 @@ bool validMode(const QString &mode)
 
 const QList<Half> &halves()
 {
-    // Lines with alpha are #AARRGGBB, as QML reads them. Busnes keeps its tokens.css values.
+    // Lines with alpha are #AARRGGBB, as QML reads them.
     static const QList<Half> all{
-        make("busnes-light", "Busnes Light", "busnes-pair", false, "#f8f6f0", "#ffffff", "#566461", "#182326",
-             "#bf3f18", "#fbf0ec", "#38182326", "#ffffff", "#f2efe7"),
-        make("busnes-dark", "Busnes Dark", "busnes-pair", true, "#182326", "#1f2b2e", "#b3bcb8", "#f2efe8",
-             "#f5865f", "#2b2622", "#3df2efe8", "#182326", "#2b383a"),
+        make("heather-light", "Heather Light", "heather-pair", false, "#f3f4f7", "#ffffff", "#4c5061", "#1b1e2b",
+             "#5b4482", "#ece8f5", "#c8cbd6", "#ffffff"),
+        make("heather-dark", "Heather Dark", "heather-pair", true, "#1e212b", "#282c38", "#bcc1d4", "#eff1f7",
+             "#baa6e3", "#35314a", "#43485c", "#1e212b"),
         make("light-matter", "Matter Light", "matter-pair", false, "#f5efe5", "#fff8ee", "#4c3d32", "#2d1f15",
              "#805a39", "#e2d0b8", "#d4c7b5", "#ffffff"),
         make("dark-matter", "Matter Dark", "matter-pair", true, "#1d1b19", "#292725", "#cfc6bb", "#f0e9df",
              "#c29a72", "#49392c", "#45403a", "#24170f"),
-        make("white-cliffs", "Ocean Light", "ocean-pair", false, "#f7f9fb", "#ffffff", "#2e4c63", "#163246",
-             "#1d5fa6", "#dde9f7", "#c7d6df", "#ffffff"),
-        make("ocean", "Ocean Dark", "ocean-pair", true, "#0f1b24", "#152a36", "#b8d8e8", "#e0f2fb",
-             "#6aa8e8", "#1f3a55", "#2f5567", "#0a1b22"),
+        make("keystone-light", "Keystone Light", "keystone-pair", false, "#f4f4f9", "#ffffff", "#4b4d63", "#181926",
+             "#4c42b3", "#eae8fa", "#cacad9", "#ffffff"),
+        make("keystone-dark", "Keystone Dark", "keystone-pair", true, "#13141f", "#1c1e2e", "#b5b8cf", "#eff0fa",
+             "#a59eff", "#28284a", "#383a54", "#13141f"),
         // Forest's success is teal: the shared green sits too close to its green accent.
         make("forest-light", "Forest Light", "forest-pair", false, "#f3f6ef", "#fcfdf9", "#435342", "#203322",
              "#4b6b37", "#e2ebda", "#c5d0bc", "#ffffff", nullptr, nullptr, "#00737a"),
         make("forest", "Forest Dark", "forest-pair", true, "#142018", "#1f2f24", "#c7dbc7", "#e3f0df",
              "#8faa74", "#3a5837", "#4f694f", "#12200f", nullptr, nullptr, "#6ee0d0"),
-        make("polished-ky", "Ky Light", "ky-pair", false, "#eef2f6", "#ffffff", "#475569", "#0f172a",
-             "#08758b", "#daf2f4", "#c2cdd8", "#ffffff"),
-        make("patina-ky", "Ky Dark", "ky-pair", true, "#10161e", "#1b2530", "#afbdca", "#e2e8f0",
-             "#6fc9cc", "#203d41", "#34414d", "#10161e"),
+        // Damson's danger is vermilion: the shared crimson sits too close to its berry accent.
+        make("damson-light", "Damson Light", "damson-pair", false, "#f5f4f6", "#ffffff", "#504b57", "#1f1b24",
+             "#882c5b", "#f6e5ee", "#cfc9d4", "#ffffff", nullptr, "#bd2315"),
+        make("damson-dark", "Damson Dark", "damson-pair", true, "#1d1d26", "#272733", "#c2bfd0", "#f2f0f7",
+             "#e391c2", "#412a3b", "#454457", "#1d1d26", nullptr, "#ff9173"),
         make("paper", "Nord Light", "nord-pair", false, "#eceff4", "#ffffff", "#4c566a", "#2e3440",
              "#4a6a94", "#dbe4ef", "#c5cdd9", "#ffffff"),
         make("nord", "Nord Dark", "nord-pair", true, "#2e3440", "#3b4252", "#d8dee9", "#eceff4",
@@ -99,11 +99,11 @@ const QList<Half> &halves()
 const QList<Pair> &pairs()
 {
     static const QList<Pair> all{
-        {QStringLiteral("busnes-pair"), QStringLiteral("Busnes"), QStringLiteral("busnes-light"), QStringLiteral("busnes-dark")},
+        {QStringLiteral("heather-pair"), QStringLiteral("Heather"), QStringLiteral("heather-light"), QStringLiteral("heather-dark")},
         {QStringLiteral("matter-pair"), QStringLiteral("Matter"), QStringLiteral("light-matter"), QStringLiteral("dark-matter")},
-        {QStringLiteral("ocean-pair"), QStringLiteral("Ocean"), QStringLiteral("white-cliffs"), QStringLiteral("ocean")},
+        {QStringLiteral("keystone-pair"), QStringLiteral("Keystone"), QStringLiteral("keystone-light"), QStringLiteral("keystone-dark")},
         {QStringLiteral("forest-pair"), QStringLiteral("Forest"), QStringLiteral("forest-light"), QStringLiteral("forest")},
-        {QStringLiteral("ky-pair"), QStringLiteral("Ky"), QStringLiteral("polished-ky"), QStringLiteral("patina-ky")},
+        {QStringLiteral("damson-pair"), QStringLiteral("Damson"), QStringLiteral("damson-light"), QStringLiteral("damson-dark")},
         {QStringLiteral("nord-pair"), QStringLiteral("Nord"), QStringLiteral("paper"), QStringLiteral("nord")},
     };
     return all;
@@ -132,9 +132,9 @@ Choice migrate(const QString &saved, const QString &mode)
     for (const Half &h : halves())
         if (h.id == value || h.name == value || aliases().value(h.id).contains(value))
             return {h.pair, h.dark ? QStringLiteral("dark") : QStringLiteral("light")};
-    if (value == QLatin1String("system"))
-        return {QStringLiteral("busnes-pair"), keep};
-    return {QStringLiteral("busnes-pair"), QStringLiteral("system")};
+    if (value == QLatin1String("system") || value == QLatin1String("busnes-pair"))
+        return {QStringLiteral("heather-pair"), keep};
+    return {QStringLiteral("heather-pair"), QStringLiteral("system")};
 }
 
 QColor mix(const QColor &a, int percent, const QColor &b)

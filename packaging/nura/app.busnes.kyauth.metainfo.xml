@@ -34,8 +34,8 @@
     <display_length compare="ge">360</display_length>
   </recommends>
   <branding>
-    <color type="primary" scheme_preference="light">#f8f6f0</color>
-    <color type="primary" scheme_preference="dark">#bf3f18</color>
+    <color type="primary" scheme_preference="light">#f3f4f7</color>
+    <color type="primary" scheme_preference="dark">#5b4482</color>
   </branding>
   <content_rating type="oars-1.1" />
   <releases>

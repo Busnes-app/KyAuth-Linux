@@ -6,11 +6,11 @@
 <title>Krotri Auth Flatpak repository</title>
 <style>
   body { margin: 0 auto; max-width: 42rem; padding: 2rem 1.25rem; font: 16px/1.5 system-ui, sans-serif;
-         color: #182326; background: #f8f6f0; }
+         color: #1b1e2b; background: #f3f4f7; }
   h1 { margin-top: 0; }
-  pre { overflow-x: auto; padding: 1rem; border: 1px solid #e4dfd3; border-radius: 12px; background: #fff; }
-  a { color: #a33614; }
-  p.note { color: #566461; }
+  pre { overflow-x: auto; padding: 1rem; border: 1px solid #c8cbd6; border-radius: 12px; background: #fff; }
+  a { color: #5b4482; }
+  p.note { color: #4c5061; }
 </style>
 </head>
 <body>
