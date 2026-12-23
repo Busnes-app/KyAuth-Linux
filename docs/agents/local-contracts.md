@@ -87,6 +87,8 @@
 - The account is the user ID. It is what the question shows, what is stored, and what the server's
   reply must name (`parseRegistration`). The username is only the code's word: show it through
   `displayName` and call it not verified, because no server reply carries it.
+- No compiled screens on disk: `main()` turns off Qt's QML disk cache before the first engine. Qt matches
+  cached screens by file date, and all dates in a Flatpak are the same, so an update could show old ones.
 - Look (`src/app/theme.cpp`, ky-ui 0.22.0): six light/dark pairs per brand (Heather for krotri or
   Busnes for ky, then Matter, Keystone, Forest, Damson, Nord), the brand's own by default, plus
   System (default), Light or Dark. The choice lives in `theme.ini` in the config dir, never in

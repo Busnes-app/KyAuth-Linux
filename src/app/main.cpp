@@ -103,6 +103,13 @@ void runSmokeTest(Controller &c, Theme &theme, QGuiApplication &app, QObject *ro
 int main(int argc, char *argv[])
 {
     umask(077);
+    // Before any QML engine: keep no compiled screens in the user's cache. Qt matches them by file date,
+    // which is the same for every version in a Flatpak, so an update could show the old screens.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    qputenv("QML_DISK_CACHE", "aot"); // the code compiled into Qt's own libraries stays in use
+#else
+    qputenv("QML_DISABLE_DISK_CACHE", "1");
+#endif
 #ifdef KYAUTH_UBUNTU_TOUCH
     const QString appDir = QStringLiteral(KY_CLICK_NAME); // the click confinement path
     // Lomiri sizes UIs in grid units of 8 px at 1x; a plain Qt Quick app must scale itself.

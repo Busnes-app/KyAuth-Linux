@@ -102,6 +102,21 @@ private slots:
             app.kill();
         app.waitForFinished();
     }
+
+    // Qt would keep compiled screens in the user's cache and match them by file date. Every file in a
+    // Flatpak has the same date, so an update could show the screens of the version before it.
+    void keepsNoCompiledScreens()
+    {
+        QTemporaryDir home;
+        QProcess app;
+        app.setProcessEnvironment(cleanHome(home.path()));
+        app.setProcessChannelMode(QProcess::ForwardedChannels);
+        app.start(QStringLiteral(KYAUTH_APP), {QStringLiteral("--smoke-test")}); // loads the screens, then quits
+        QVERIFY(app.waitForFinished(60000));
+        QCOMPARE(app.exitCode(), 0);
+        for (const QString &file : contents(home.path()).keys())
+            QVERIFY2(!file.endsWith(QLatin1String(".qmlc")) && !file.endsWith(QLatin1String(".jsc")), qPrintable(file));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestTwoApps)
