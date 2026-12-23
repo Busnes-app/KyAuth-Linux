@@ -39,11 +39,14 @@ jobs:
 
       - name: Validate metadata
         run: |
-          for brand in krotri ky; do
+          for brand in ky krotri; do
+            id=$(jq -r ".$brand" packaging/app-id.json)
             cmake -DKY_BRAND=$brand -DKYAUTH_BRAND_OUT="$RUNNER_TEMP/$brand" -P cmake/brand.cmake
-            appstreamcli validate --no-net "$RUNNER_TEMP/$brand/app.busnes.kyauth.metainfo.xml"
-            desktop-file-validate "$RUNNER_TEMP/$brand/app.busnes.kyauth.desktop"
+            appstreamcli validate --no-net "$RUNNER_TEMP/$brand/$id.metainfo.xml"
+            desktop-file-validate "$RUNNER_TEMP/$brand/$id.desktop"
           done
+          # Krotri Auth is not published, so its own manifest is only read.
+          flatpak-builder --show-manifest "$RUNNER_TEMP/krotri/$id.yaml" > /dev/null
 
       # Flathub's CDN drops pulls now and then; flatpak install resumes, so retry it.
       - name: Install runtime and SDK
@@ -62,6 +65,12 @@ jobs:
       # Runs the ctest suite inside the build (run-tests in the manifest).
       - name: Build and export
         run: flatpak-builder --user --force-clean --repo="repo-${{ matrix.arch }}" build-flatpak "$MANIFEST"
+
+      # This repository is what a release publishes to the people who have KyAuth.
+      - name: Only KyAuth may enter KyAuth's channel
+        run: |
+          python3 -m unittest tests/test_channel.py
+          scripts/check-channel.py ky "repo-${{ matrix.arch }}"
 
       # The app's own smoke test, inside the sandbox: loads the QML, adds an account, visits
       # every page and locks; any Qt warning fails it. No session bus, so Qt's portal lookups

@@ -4,6 +4,9 @@
 # - Nura: a signed Flatpak repository on gh-pages, so `flatpak update` works, plus signed
 #   bundles on the release that update from it.
 #
+# This is KyAuth's channel: an update replaces the app people already have. Krotri Auth is another app
+# with its own ID and must never be published here; scripts/check-channel.py refuses it.
+#
 # CI builds and smoke-tests both Flatpak architectures on pull requests; only tags publish here.
 # The signing key reaches the publish job alone, never a build job.
 
@@ -105,6 +108,10 @@ jobs:
         run: |
           for arch in x86_64 aarch64; do tar -xf "repo-$arch.tar"; done
 
+      # Before the signing key is there.
+      - name: Only KyAuth may enter KyAuth's channel
+        run: scripts/check-channel.py ky repo-x86_64 repo-aarch64 ./*.click
+
       - name: Import signing key
         env:
           GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
@@ -182,7 +189,7 @@ jobs:
                 "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo "$ref"
             done
           done
-          flatpak build-update-repo --title="Krotri Auth" --generate-static-deltas --prune --prune-depth=3 \
+          flatpak build-update-repo --title="KyAuth" --generate-static-deltas --prune --prune-depth=3 \
             --gpg-import=_site/kyauth.gpg \
             "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo
 
@@ -198,10 +205,10 @@ jobs:
           fi
           {
             echo "[Flatpak Repo]"
-            echo "Title=Krotri Auth"
+            echo "Title=KyAuth"
             echo "Url=$PAGES_URL/repo/"
             echo "Homepage=https://github.com/${{ github.repository }}"
-            echo "Comment=Authenticator codes and Krotri Account sign-in approvals"
+            echo "Comment=Authenticator codes and KyIdentity sign-in approvals"
             echo "GPGKey=$(base64 -w0 < _site/kyauth.gpg)"
           } > _site/kyauth.flatpakrepo
           sed "s|@PAGES_URL@|$PAGES_URL|g; s|@REPOSITORY@|${{ github.repository }}|g" \

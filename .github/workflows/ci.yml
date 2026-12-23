@@ -74,7 +74,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-no-binaries.sh
-      - name: Release names match packaging/brand/krotri/brand-build.json
+      - name: Release names match packaging/brand/ky/brand-build.json
         run: python3 -I scripts/brand.py --check
       - name: Install Clickable
         run: pip install --user --require-hashes -r .github/requirements/clickable.txt
@@ -83,6 +83,8 @@ jobs:
         env:
           CLICKABLE_DOCKER_COMMAND: docker
         run: ~/.local/bin/clickable build --arch arm64 --accept-review-errors
+      - name: The click is KyAuth
+        run: scripts/check-channel.py ky build/aarch64-linux-gnu/app/*.click
 
   # libFuzzer (ASan+UBSan) over the text a QR scan or paste hands the app: otpauth:// links
   # and KyIdentity pairing codes (fuzz/). Replays the seed corpus, then fuzzes for a minute.
