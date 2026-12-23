@@ -1,5 +1,5 @@
 {
-    "name": "kyauth.busnes",
+    "name": "@KY_CLICK_NAME@",
     "title": "@KY_BRAND_NAME@",
     "description": "Authenticator codes and @KY_IDENTITY_NAME@ push sign-in approvals.",
     "version": "@PROJECT_VERSION@",
@@ -7,7 +7,7 @@
     "architecture": "@CLICK_ARCH@",
     "framework": "@CLICK_FRAMEWORK@",
     "hooks": {
-        "kyauth": {
+        "@KY_EXECUTABLE@": {
             "apparmor": "kyauth.apparmor",
             "desktop": "kyauth.desktop"
         },

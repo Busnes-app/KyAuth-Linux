@@ -30,7 +30,7 @@
 - `src/core` depends on QtCore and OpenSSL only and holds every protocol and crypto rule;
   `src/app` is glue. Server-supplied text is rendered as `Text.PlainText`.
 - Secrets live in one scrypt (N=2^17, r=8, p=1) + AES-256-GCM file, `vault.json`, in the
-  data dir (`~/.local/share/kyauth`, or `kyauth.busnes` on UT). `state.json` holds only the
+  data dir (KyAuth: `~/.local/share/kyauth`, or `kyauth.busnes` on UT; Krotri Auth: its own). `state.json` holds only the
   non-secret failure counter and push tokens. There is no hardware keystore: the passcode is
   the only protection against someone with the files, so the minimum is 6 characters.
 - TOTP imports and code generation require at least 10 decoded secret bytes (80 bits) for
@@ -62,13 +62,21 @@
   through `saveVault(before)`, which restores the in-memory data if the write fails.
 - The UnifiedPush connector accepts calls only with its token and only from the current owner
   of the chosen distributor's bus name.
-- Brand (`KY_BRAND`, `cmake/brand.cmake`): `krotri` (default) or `ky`, chosen at configure time.
+- Brand (`KY_BRAND`, `cmake/brand.cmake`): `ky` (default) or `krotri`, chosen at configure time.
   Names, legal links, operator line and default pair come from
   `packaging/brand/<brand>/brand-build.json` (ky-ui's `scripts/brand.mjs` output, never edited);
   the Krotri icons beside it are rendered from its `icon.svg` (the click icon is full-bleed), the Ky ones are KyAuth's. Never hard-code a brand name in QML or C++.
-  IDs, binary, D-Bus names and data paths are identical in both. Signed-out pages, connect and
+  Signed-out pages, connect and
   settings end with `LegalFooter`; the Ky build has no legal links. No page asks for a server
   address: the pairing code carries it.
+- Two apps (owner, 2026-12-22): people who have the app keep KyAuth, so everything published now is the
+  Ky build under the IDs it always had. Krotri Auth is another app: own ID, click name, executable,
+  D-Bus and push names, data and config folders. All of them derive from `packaging/app-id.json` in
+  `cmake/brand.cmake`; never write an ID anywhere else. Krotri Auth never reads, moves or imports
+  KyAuth's data. Its ID is a placeholder until the owner chooses it, and cannot change after a release.
+  `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release);
+  `tests/test_two_apps.cpp` starts the built app beside an old KyAuth. `tests/data/kyauth-0.5.0` was
+  written by v0.5.0 and stays as it is: every later KyAuth must open it.
 - Servers (owner, 2026-12-22): both brands pair with any valid https server; the Krotri build must
   not refuse self-hosted Ky servers. Its connect page offers Krotri Account first, then a self-hosted
   Ky server, which only changes the instructions. `askToPair` shows the code's own origin

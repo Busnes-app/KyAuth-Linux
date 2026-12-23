@@ -1,3 +1,4 @@
+# KyAuth's manifest. cmake/brand.cmake makes Krotri Auth's from it, under its own ID.
 app-id: app.busnes.kyauth
 runtime: org.kde.Platform
 runtime-version: "6.11"
@@ -9,8 +10,8 @@ finish-args:
   - --share=ipc
   - --device=dri
   - --share=network
-  # UnifiedPush (src/app/unifiedpush.cpp): KyAuth registers with the distributor, which calls
-  # back on app.busnes.kyauth. A Flatpak may always own its own app ID, so no --own-name.
+  # UnifiedPush (src/app/unifiedpush.cpp): the app registers with the distributor, which calls
+  # back on the app ID. A Flatpak may always own its own app ID, so no --own-name.
   - --talk-name=org.unifiedpush.Distributor.*
   # Controller::notifyDesktop posts a fixed "Sign-in request" notification.
   - --talk-name=org.freedesktop.Notifications
@@ -50,8 +51,7 @@ modules:
         CTEST_OUTPUT_ON_FAILURE: '1'
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
-      # krotri or ky; the published repository is Krotri Auth.
-      - -DKY_BRAND=krotri
+      - -DKY_BRAND=ky
     sources:
       - type: dir
         path: ../..

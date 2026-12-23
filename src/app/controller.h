@@ -38,6 +38,7 @@ class Controller : public QObject {
     Q_PROPERTY(QString brandName READ brandName CONSTANT)
     Q_PROPERTY(QString identityName READ identityName CONSTANT)
     Q_PROPERTY(bool krotri READ krotri CONSTANT)
+    Q_PROPERTY(QString ubuntuPushAppId READ ubuntuPushAppId CONSTANT)
     Q_PROPERTY(QString operatorLine READ operatorLine CONSTANT)
     Q_PROPERTY(QString eulaUrl READ eulaUrl CONSTANT)
     Q_PROPERTY(QString privacyUrl READ privacyUrl CONSTANT)
@@ -64,6 +65,7 @@ public:
     QString license() const;
     static QString brandName() { return QStringLiteral(KY_BRAND_NAME); }
     static QString identityName() { return QStringLiteral(KY_IDENTITY_NAME); }
+    static QString ubuntuPushAppId() { return QStringLiteral(KY_CLICK_NAME "_" KY_EXECUTABLE); }
     static bool krotri() { return KY_BRAND_KROTRI; }
     static QString operatorLine() { return QStringLiteral(KY_OPERATOR_LINE); }
     static QString eulaUrl() { return QStringLiteral(KY_EULA_URL); }

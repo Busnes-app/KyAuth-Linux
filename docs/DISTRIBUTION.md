@@ -1,5 +1,19 @@
 # Distribution
 
+KyAuth and Krotri Auth are two apps. Everything below is KyAuth's: its update replaces the app people
+already have, so it can only ever be KyAuth. `scripts/check-channel.py` stops the release, before the
+signing key is loaded, if a Flatpak or a click carries another ID or another name.
+
+**Krotri Auth has no release yet.** Before it can have one:
+
+1. The owner chooses its ID in `packaging/app-id.json`. It can never change after a release: updates,
+   data folders and push registrations hang on it. The check refuses the placeholder.
+2. It gets a Flatpak repository, address and signing key of its own, and its own workflow, which runs
+   `scripts/check-channel.py krotri` on what it publishes.
+3. On Ubuntu Touch, KyIdentity can send to its push app ID ([push contract](push-contract.md)).
+
+## KyAuth
+
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which makes two installables:
 
 | Platform | Installable | Updates |
@@ -15,7 +29,7 @@ install updates from the repository like a remote install does.
 
 1. Bump `project(kyauth VERSION …)` in `CMakeLists.txt`.
 2. Add a `<release version="…" date="…"/>` at the top of `<releases>` in
-   `packaging/nura/app.busnes.kyauth.metainfo.xml.in`.
+   `packaging/nura/app.metainfo.xml.in`.
 3. Merge, then tag: `git tag v<version> && git push origin v<version>`.
 
 The workflow refuses a tag that does not match both, before anything is published: the

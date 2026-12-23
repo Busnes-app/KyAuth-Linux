@@ -104,20 +104,20 @@ int main(int argc, char *argv[])
 {
     umask(077);
 #ifdef KYAUTH_UBUNTU_TOUCH
-    const QString appDir = QStringLiteral("kyauth.busnes"); // the click confinement path
+    const QString appDir = QStringLiteral(KY_CLICK_NAME); // the click confinement path
     // Lomiri sizes UIs in grid units of 8 px at 1x; a plain Qt Quick app must scale itself.
     const int gridUnit = qEnvironmentVariableIntValue("GRID_UNIT_PX");
     if (gridUnit > 0 && qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR"))
         qputenv("QT_SCALE_FACTOR", QByteArray::number(gridUnit / 8.0));
 #else
-    const QString appDir = QStringLiteral("kyauth");
+    const QString appDir = QStringLiteral(KY_DATA_DIR);
 #endif
     QGuiApplication app(argc, argv);
     // On UT, Qt's own cache paths must fall inside the click's confined directories.
     QGuiApplication::setApplicationName(appDir);
     QGuiApplication::setApplicationDisplayName(QStringLiteral(KY_BRAND_NAME));
     QGuiApplication::setApplicationVersion(QStringLiteral(KYAUTH_VERSION));
-    QGuiApplication::setDesktopFileName(QStringLiteral("app.busnes.kyauth"));
+    QGuiApplication::setDesktopFileName(QStringLiteral(KY_APP_ID));
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QLatin1String(QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) ? "Basic" : "Default"));
 

@@ -75,5 +75,7 @@ Both transports carry the same plaintext: the flat all-string JSON object Androi
   `replace_tag` makes a newer request replace a pending one, so ignored requests cannot reach
   the service's pending limit. The serialized `data` stays at or under 4096 bytes (the UBports
   `MaxUnicastPayload`). The notification text is fixed and carries no user, server or challenge details. The `appid` is
-  server configuration, never device input. UBports sees only ciphertext, the token and the
+  server configuration, never device input. A server names one app, KyAuth by default, and a token is
+  only good for the app that got it. Krotri Auth has another `appid`, so on Ubuntu Touch it needs a
+  server set to that one, or a KyIdentity that can serve both. UBports sees only ciphertext, the token and the
   timing.

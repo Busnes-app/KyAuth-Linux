@@ -1,6 +1,9 @@
-# Krotri Auth for Linux manual
+# KyAuth for Linux manual
 
-Authenticator codes and Krotri Account push approvals for Nura (postmarketOS) and Ubuntu Touch phones, with Krotri Account or a self-hosted Ky server. Linux does not provide the Android account sign-on service or a passkey provider.
+Authenticator codes and KyIdentity push approvals for Nura (postmarketOS) and Ubuntu Touch phones, with a self-hosted KyIdentity server. Linux does not provide the Android account sign-on service or a passkey provider.
+
+Krotri Auth is a separate app from the same source, with its own data. It is not released yet; this manual
+describes KyAuth.
 
 Start with [Getting started](getting-started.md), then [Everyday tasks](using.md).
 Use [Troubleshooting](troubleshooting.md) when something fails. [Reference](reference.md)

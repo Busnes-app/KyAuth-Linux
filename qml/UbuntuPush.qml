@@ -3,7 +3,7 @@ import Lomiri.PushNotifications 0.1
 
 // Ubuntu Touch only. Each notification is the server's `message` object: {"kyauth": "<aes128gcm>"}.
 PushClient {
-    appId: "kyauth.busnes_kyauth"
+    appId: controller.ubuntuPushAppId
     onTokenChanged: controller.ubuntuPushToken(token)
     onError: controller.ubuntuPushError(error)
     onNotificationsChanged: {

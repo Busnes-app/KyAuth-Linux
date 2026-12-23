@@ -615,9 +615,9 @@ void Controller::notifyDesktop()
     // Fixed text: nothing about the request leaves the app.
     QDBusInterface n(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
                      QStringLiteral("org.freedesktop.Notifications"));
-    n.asyncCall(QStringLiteral("Notify"), brandName(), 0u, QStringLiteral("app.busnes.kyauth"),
+    n.asyncCall(QStringLiteral("Notify"), brandName(), 0u, QStringLiteral(KY_APP_ID),
                 tr("Sign-in request"), tr("Open %1 to approve or deny.").arg(brandName()), QStringList(),
-                QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("app.busnes.kyauth")},
+                QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral(KY_APP_ID)},
                             {QStringLiteral("urgency"), QVariant::fromValue(uchar(2))}},
                 -1);
 }

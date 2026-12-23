@@ -82,7 +82,8 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
    `src/app/main.cpp`).
 5. **Flatpak sandbox.** The app gets Wayland or X11, the network, and two D-Bus names: the
    UnifiedPush distributors and notifications. No filesystem access is granted
-   (`packaging/flatpak/app.busnes.kyauth.yaml`).
+   (`packaging/flatpak/app.busnes.kyauth.yaml`). Krotri Auth is a separate app with its own ID, folders
+   and push registration; neither reads the other's data (`tests/test_two_apps.cpp`).
 
 ## Secure design principles applied
 
