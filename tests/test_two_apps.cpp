@@ -109,7 +109,9 @@ private slots:
     {
         QTemporaryDir home;
         QProcess app;
-        app.setProcessEnvironment(cleanHome(home.path()));
+        QProcessEnvironment env = cleanHome(home.path());
+        env.remove(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")); // KDE's runtime warns about a bus without portals
+        app.setProcessEnvironment(env);
         app.setProcessChannelMode(QProcess::ForwardedChannels);
         app.start(QStringLiteral(KYAUTH_APP), {QStringLiteral("--smoke-test")}); // loads the screens, then quits
         QVERIFY(app.waitForFinished(60000));
