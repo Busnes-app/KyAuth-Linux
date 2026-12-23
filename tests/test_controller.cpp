@@ -710,7 +710,7 @@ private slots:
         QCOMPARE(r.body.value(QStringLiteral("pinCode")).toString(), QStringLiteral("123456"));
         QCOMPARE(r.body.value(QStringLiteral("userId")).toString(), QStringLiteral("u1"));
         QVERIFY(!r.body.contains(QStringLiteral("pairingToken")));
-        r.done(200, "{\"success\":true,\"deviceId\":\"d1\"}");
+        r.done(200, "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"u1\"}}");
         QCOMPARE(c.pairing().value(QStringLiteral("username")).toString(), QStringLiteral("alice"));
     }
 
@@ -817,6 +817,9 @@ private slots:
 
     void everyPageFits()
     {
+        // Walks through the pages at one phone size: first run, connecting, a request, settings, locked.
+        // CHECK_PAGE fails when something leaves the screen, a control is under 44 px, a text is cut
+        // short, or the legal lines are not where they belong. KYAUTH_TEST_CAPTURE_DIR saves pictures.
         QFETCH(QSize, size);
         QFETCH(bool, sideways);
         const QString captures = qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR");
@@ -937,7 +940,8 @@ private slots:
         }
         // Tabs sit below, or down the left side.
         const QPointF first = item(window, "nav_vault")->mapToScene(QPointF()), last = item(window, "nav_settings")->mapToScene(QPointF());
-        QVERIFY(sideways ? first.y() < last.y() && first.x() == last.x() : first.x() < last.x() && first.y() == last.y());
+        const QPointF step = last - first;
+        QVERIFY(sideways ? step.y() > 1 && qAbs(step.x()) < 0.5 : step.x() > 1 && qAbs(step.y()) < 0.5);
         c.lock();
         CHECK_PAGE("lock");
 #undef CHECK_PAGE
@@ -1131,7 +1135,7 @@ private slots:
         const QByteArray body = "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":" + user + "}}";
         r.done(200, body, pin ? QByteArray() : pairingReplyProof(pairingKey(pairingToken), server, r.raw, body));
         QCOMPARE(p.c.noticeKind(), QStringLiteral("danger"));
-        QVERIFY2(p.c.notice().contains(QStringLiteral("different account")), qPrintable(p.c.notice()));
+        QVERIFY2(p.c.notice().contains(QStringLiteral("did not confirm the account")), qPrintable(p.c.notice()));
         QVERIFY(p.c.pairing().isEmpty());
         QCOMPARE(p.c.m_vault->data, data);
         QCOMPARE(p.files(), files);

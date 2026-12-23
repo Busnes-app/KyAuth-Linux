@@ -192,13 +192,19 @@ private slots:
         QString err;
         QCOMPARE(*parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":\"u1\"}}", QStringLiteral("u1"), &err),
                  QStringLiteral("d1"));
-        QCOMPARE(*parseRegistration(200, "{\"success\":true,\"deviceId\":\"d1\"}", QStringLiteral("u1"), &err), QStringLiteral("d1"));
+        // A reply that does not say whose device it is proves nothing about the account.
+        for (const char *body : {"{\"success\":true,\"deviceId\":\"d1\"}", "{\"success\":true,\"deviceId\":\"d1\",\"device\":{}}",
+                                 "{\"success\":true,\"deviceId\":\"d1\",\"userId\":\"u1\"}"}) {
+            err.clear();
+            QVERIFY2(!parseRegistration(200, body, QStringLiteral("u1"), &err), body);
+            QVERIFY(err.contains(QStringLiteral("did not confirm the account")));
+        }
         // The account is the code's own, whatever the server says.
         for (const char *user : {"\"u9\"", "\"U1\"", "\"\"", "7", "null", "{\"userId\":\"u1\"}"}) {
             err.clear();
             QVERIFY2(!parseRegistration(200, QByteArray("{\"success\":true,\"deviceId\":\"d1\",\"device\":{\"userId\":") + user + "}}",
                                         QStringLiteral("u1"), &err), user);
-            QVERIFY(err.contains(QStringLiteral("different account")));
+            QVERIFY(err.contains(QStringLiteral("did not confirm the account")));
         }
         QVERIFY(!parseRegistration(200, "{\"success\":false,\"deviceId\":\"d1\"}", QStringLiteral("u1"), &err));
         QVERIFY(!parseRegistration(400, "{\"error\":\"registration_failed\",\"error_description\":\"unsupported device platform\"}", {}, &err));

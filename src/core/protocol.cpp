@@ -235,10 +235,10 @@ std::optional<QString> parseRegistration(int status, const QByteArray &body, con
         *error = serverError(status, body);
         return std::nullopt;
     }
-    // A server that names no user means the one it was asked for.
+    // The reply must say whose device this is: without that nothing shows it is the confirmed account.
     const QJsonValue paired = o.value(QStringLiteral("device")).toObject().value(QStringLiteral("userId"));
-    if (!paired.isUndefined() && paired.toString() != userId) {
-        *error = QStringLiteral("The server answered for a different account than the pairing code.");
+    if (!paired.isString() || userId.isEmpty() || paired.toString() != userId) {
+        *error = QStringLiteral("The server did not confirm the account in the pairing code.");
         return std::nullopt;
     }
     return deviceId;
