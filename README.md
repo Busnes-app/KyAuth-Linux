@@ -21,7 +21,8 @@ This source builds both. **KyAuth** (`app.busnes.kyauth`, click `kyauth.busnes`)
 already have, for self-hosted Ky servers; its updates stay KyAuth. **Krotri Auth** is a separate app for
 Krotri Account, which also pairs with self-hosted servers. It has its own ID, data folder and push
 registration, so both can be installed side by side. It never reads or moves KyAuth's data: to use it,
-add your codes and pair again. Krotri Auth is not released yet, and its ID is still a placeholder.
+add your codes and pair again. Krotri Auth
+(`com.krotri.auth`, click `auth.krotri`) is not released yet.
 This page describes KyAuth; Krotri Auth works the same way under its own name.
 
 ## Independent use and prerequisites

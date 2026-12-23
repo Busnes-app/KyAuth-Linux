@@ -4,13 +4,16 @@ KyAuth and Krotri Auth are two apps. Everything below is KyAuth's: its update re
 already have, so it can only ever be KyAuth. `scripts/check-channel.py` stops the release, before the
 signing key is loaded, if a Flatpak or a click carries another ID or another name.
 
-**Krotri Auth has no release yet.** Before it can have one:
+**Krotri Auth has no release yet.** Its ID is `com.krotri.auth`, and `auth.krotri` for the Ubuntu Touch
+click. It can never change after the first release: updates, data folders and push registrations hang on
+it. Still missing before that release:
 
-1. The owner chooses its ID in `packaging/app-id.json`. It can never change after a release: updates,
-   data folders and push registrations hang on it. The check refuses the placeholder.
-2. It gets a Flatpak repository, address and signing key of its own, and its own workflow, which runs
-   `scripts/check-channel.py krotri` on what it publishes.
-3. On Ubuntu Touch, KyIdentity can send to its push app ID ([push contract](push-contract.md)).
+1. An address for its own Flatpak repository.
+2. A signing key of its own, never KyAuth's.
+3. Its own release workflow, which runs `scripts/check-channel.py krotri` on what it publishes. Until the
+   address and the key exist that command refuses everything; the change that adds them removes the refusal.
+4. For sign-in requests on Ubuntu Touch, a KyIdentity that can send to `auth.krotri_krotri-auth` as well as
+   to KyAuth ([push contract](push-contract.md)). Codes work without it.
 
 ## KyAuth
 

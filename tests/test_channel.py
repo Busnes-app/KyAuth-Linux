@@ -68,9 +68,11 @@ class Channel(unittest.TestCase):
         self.refused("no app", "ky", self.repo())
         self.refused("No files", "ky")
 
-    @unittest.skipUnless("placeholder" in IDS["krotri"], "the owner has chosen Krotri Auth's ID")
-    def test_placeholder(self):
-        self.refused("placeholder", "krotri", self.repo((IDS["krotri"], "Krotri Auth")))
+    def test_krotri_has_no_channel(self):  # even a right build, until it has an address and a key
+        why = "no address and no signing key"
+        self.refused(why, "krotri", self.repo((IDS["krotri"], "Krotri Auth")))
+        self.refused(why, "krotri", self.click("auth.krotri", "Krotri Auth"))
+        self.refused(why, "krotri")
 
 
 if __name__ == "__main__":

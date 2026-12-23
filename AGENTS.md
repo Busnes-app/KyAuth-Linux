@@ -63,8 +63,10 @@ CredentialProvider) are not ported.
   Refusals must send no HTTP bytes; weak fixtures need successful low-security
   controls. It uses the OpenSSL CLI for throwaway certificates, not live secrets.
 - `two_apps` starts the built app in a home that holds v0.5.0's data (`tests/data/kyauth-0.5.0`): KyAuth
-  uses it, Krotri Auth leaves it alone. `tests/test_channel.py` (needs `ostree` and `dpkg-deb`; run by the
-  Flatpak job) checks `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel.
+  uses it, Krotri Auth leaves it alone.
+- `tests/test_channel.py` (needs `ostree` and `dpkg-deb`; run by the Flatpak job) checks
+  `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it
+  has an address and a signing key.
 - `unifiedpush` drives the real connector over an owned `dbus-run-session`, with
   no service activation directories. Run it through CTest; the test refuses direct
   execution. Its child distributor checks current-owner/token admission, binary

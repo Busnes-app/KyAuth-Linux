@@ -25,21 +25,35 @@ QMap<QString, QByteArray> contents(const QString &dir)
     }
     return found;
 }
+// A home of its own and no display.
+QProcessEnvironment cleanHome(const QString &home)
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const char *name : {"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "QML_DISABLE_DISK_CACHE", "QML_DISK_CACHE"})
+        env.remove(QLatin1String(name));
+    env.insert(QStringLiteral("HOME"), home);
+    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+    env.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
+    return env;
+}
 } // namespace
 
 class TestTwoApps : public QObject {
     Q_OBJECT
 
 private slots:
-    // KyAuth's are on people's phones. A change here strands their data, push and updates.
+    // KyAuth's are on people's phones, and Krotri Auth's are fixed from its first release. A change here
+    // strands people's data, push and updates.
     void identity()
     {
         const QStringList mine{QStringLiteral(KY_APP_ID), QStringLiteral(KY_CLICK_NAME), QStringLiteral(KY_EXECUTABLE),
                                QStringLiteral(KY_DATA_DIR)};
         const QStringList kyauth{kyauthId, QStringLiteral("kyauth.busnes"), QStringLiteral("kyauth"), QStringLiteral("kyauth")};
 #if KY_BRAND_KROTRI
-        for (int i = 0; i < mine.size(); ++i)
-            QVERIFY2(!mine.at(i).isEmpty() && !kyauth.contains(mine.at(i)), qPrintable(mine.at(i)));
+        QCOMPARE(mine, (QStringList{QStringLiteral("com.krotri.auth"), QStringLiteral("auth.krotri"),
+                                    QStringLiteral("krotri-auth"), QStringLiteral("com.krotri.auth")}));
+        for (const QString &name : mine)
+            QVERIFY2(!kyauth.contains(name), qPrintable(name));
 #else
         QCOMPARE(mine, kyauth);
 #endif
@@ -60,13 +74,7 @@ private slots:
         QCOMPARE(dataBefore.size(), 2);
 
         QProcess app;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        for (const char *name : {"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"})
-            env.remove(QLatin1String(name));
-        env.insert(QStringLiteral("HOME"), home.path());
-        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
-        env.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
-        app.setProcessEnvironment(env);
+        app.setProcessEnvironment(cleanHome(home.path()));
         app.setProcessChannelMode(QProcess::ForwardedChannels);
         app.start(QStringLiteral(KYAUTH_APP), QStringList());
         QVERIFY(app.waitForStarted());

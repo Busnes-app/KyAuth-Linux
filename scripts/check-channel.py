@@ -4,8 +4,8 @@
     check-channel.py ky repo-x86_64 repo-aarch64 kyauth.busnes_0.6.1_arm64.click
 
 Takes OSTree repositories from flatpak-builder and clicks. An update replaces the app a person
-already has, so KyAuth's channel may hold nothing but KyAuth. The IDs are in packaging/app-id.json;
-one that is still a placeholder is refused, because an ID can never change after a release.
+already has, so KyAuth's channel may hold nothing but KyAuth. The IDs are in packaging/app-id.json.
+Krotri Auth has no channel yet, so nothing may be published as krotri.
 Needs ostree and dpkg-deb."""
 
 import json
@@ -43,8 +43,9 @@ def click(path, click_name):
 
 def main(app, files):
     app_id = json.loads((root / "packaging/app-id.json").read_text())[app]
-    if "placeholder" in app_id:
-        sys.exit(f"{app_id} is a placeholder. The owner chooses the ID in packaging/app-id.json before any release.")
+    if app == "krotri":  # delete this once docs/DISTRIBUTION.md's list is done
+        sys.exit(f"Krotri Auth ({app_id}) cannot be published yet: it has no address and no signing key of its own. "
+                 "See docs/DISTRIBUTION.md.")
     brand = json.loads((root / f"packaging/brand/{app}/brand-build.json").read_text())
     want = brand["products"]["kyauth"]["native"]["name"]
     _, vendor, name = app_id.split(".")

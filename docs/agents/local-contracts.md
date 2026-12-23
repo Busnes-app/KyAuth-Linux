@@ -72,8 +72,9 @@
   Ky build under the IDs it always had. Krotri Auth is another app: own ID, click name, executable,
   D-Bus and push names, data and config folders. All of them derive from `packaging/app-id.json` in
   `cmake/brand.cmake`; never write an ID anywhere else. Krotri Auth never reads, moves or imports
-  KyAuth's data. Its ID is a placeholder until the owner chooses it, and cannot change after a release.
-  `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release);
+  KyAuth's data. Its ID is `com.krotri.auth` (owner, 2026-12-23), click `auth.krotri`, permanent from its first release.
+  `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release) and refuses
+  to pass Krotri Auth for publishing until it has an address and a signing key;
   `tests/test_two_apps.cpp` starts the built app beside an old KyAuth. `tests/data/kyauth-0.5.0` was
   written by v0.5.0 and stays as it is: every later KyAuth must open it.
 - Servers (owner, 2026-12-22): both brands pair with any valid https server; the Krotri build must
