@@ -66,9 +66,8 @@
   Names, legal links, operator line and default pair come from
   `packaging/brand/<brand>/brand-build.json` (ky-ui's `scripts/brand.mjs` output, never edited);
   the Krotri icons beside it are rendered from its `icon.svg` (the click icon is full-bleed), the Ky ones are KyAuth's. Never hard-code a brand name in QML or C++.
-  Signed-out pages, connect and
-  settings end with `LegalFooter`; the Ky build has no legal links. No page asks for a server
-  address: the pairing code carries it.
+  Signed-out pages, connect and settings end with `LegalFooter`; the Ky build has no legal links. No
+  page asks for a server address: the pairing code carries it.
 - Two apps (owner, 2026-12-22): people who have the app keep KyAuth, so everything published now is the
   Ky build under the IDs it always had. Krotri Auth is another app: own ID, click name, executable,
   D-Bus and push names, data and config folders. All of them derive from `packaging/app-id.json` in

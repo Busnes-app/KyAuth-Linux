@@ -21,7 +21,8 @@ CredentialProvider) are not ported.
 - Build and test: `cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && ctest --test-dir build`.
 - Ubuntu Touch click: `clickable build --arch arm64 --accept-review-errors` (Clickable >= 8.9).
 - `-DKY_BRAND=ky|krotri` picks the app (default `ky`, KyAuth). Krotri Auth is a separate app with its own
-  ID and data; IDs live only in `packaging/app-id.json`. Test both when touching themes, names or packaging. Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
+  ID and data; IDs live only in `packaging/app-id.json`. Test both when touching themes, names or packaging.
+  Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
 - moc cannot parse raw string literals containing `//` or `)`; use ordinary literals in
   `Q_OBJECT` files.
 

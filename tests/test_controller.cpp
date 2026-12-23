@@ -601,6 +601,48 @@ private slots:
         QVERIFY(!source.contains(QStringLiteral("Krotri")));
     }
 
+    // tests/data/kyauth-0.5.0 was written by v0.5.0's own Controller, with its real key derivation:
+    // two accounts, and paired. Every value in it is made up.
+    void oldInstallOpens()
+    {
+        QTemporaryDir dir;
+        const auto read = [&](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        for (const char *name : {"vault.json", "state.json"})
+            QVERIFY(QFile::copy(QStringLiteral(KYAUTH_OLD_DATA "/") + QLatin1String(name), dir.filePath(QLatin1String(name))));
+        const QByteArray vault = read(dir.filePath(QStringLiteral("vault.json")));
+
+        FakeController c(dir.path(), ScryptParams{}); // the file says which key derivation
+        QCOMPARE(c.state(), QStringLiteral("locked"));
+        c.unlock(QStringLiteral("old passcode 0.5.0"));
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), QStringLiteral("unlocked"), 30000);
+
+        const QVariantList accounts = c.accounts();
+        QCOMPARE(accounts.size(), 2);
+        QVERIFY(accounts.at(0).toMap().value(QStringLiteral("title")).toString().contains(QStringLiteral("Example Mail")));
+        QVERIFY(accounts.at(1).toMap().value(QStringLiteral("title")).toString().contains(QStringLiteral("Example Bank")));
+        const QJsonArray stored = c.m_vault->data.value(QStringLiteral("totp")).toArray();
+        const auto entry = TotpEntry::fromJson(stored.at(0).toObject());
+        QVERIFY(entry);
+        QCOMPARE(entry->secret, QByteArray("12345678901234567890")); // RFC 6238's
+        QCOMPARE(c.pairing().value(QStringLiteral("server")).toString(), server);
+        QCOMPARE(c.pairing().value(QStringLiteral("userId")).toString(), QStringLiteral("u1"));
+        QCOMPARE(c.pairing().value(QStringLiteral("username")).toString(), QStringLiteral("alice"));
+        QCOMPARE(c.m_latestToken, QStringLiteral("https://push.example.net/old"));
+        QCOMPARE(c.m_upToken, QStringLiteral("5f0c7e0e-3d2f-4c39-9a57-0d8f5b2f6f11"));
+        QVERIFY(c.requests.isEmpty()); // the server already has this push registration
+        QCOMPARE(read(dir.filePath(QStringLiteral("vault.json"))), vault);
+
+        // A sign-in sent to the old pairing can be answered with its key.
+        c.handlePushBody(challengePush(c, "c1"));
+        c.approve(QStringLiteral("c1"), QStringLiteral("42"));
+        QCOMPARE(c.requests.size(), 1);
+        QCOMPARE(c.requests.first().url, server + QStringLiteral("/api/mfa/push/respond"));
+        QVERIFY(!c.requests.first().body.value(QStringLiteral("signature")).toString().isEmpty());
+    }
+
     void wrongPasscodeCountsDown()
     {
         QTemporaryDir dir;
