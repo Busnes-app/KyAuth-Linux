@@ -630,12 +630,15 @@ ApplicationWindow {
             }
             Field {
                 id: pass1
+                objectName: "newPasscode"
+                enabled: !controller.busy // the vault gets what was typed before
                 placeholderText: qsTr("Passcode (6 or more characters)")
                 echoMode: TextInput.Password
                 onAccepted: pass2.forceActiveFocus()
             }
             Field {
                 id: pass2
+                enabled: pass1.enabled
                 placeholderText: qsTr("Repeat passcode")
                 echoMode: TextInput.Password
                 onAccepted: create.clicked()
@@ -1296,7 +1299,7 @@ ApplicationWindow {
                         fieldName: "pairCode"
                         pasteName: "pairPaste"
                         placeholder: qsTr("Pairing code")
-                        onAccepted: pairButton.clicked()
+                        onAccepted: if (pairButton.enabled) pairButton.clicked()
                     }
                     Pill {
                         id: pairButton
@@ -1305,7 +1308,7 @@ ApplicationWindow {
                         text: qsTr("Pair")
                         filled: !controller.qrScanner
                         enabled: !controller.busy && pairPaste.field.text.length > 0
-                        onClicked: { win.askToPair(pairPaste.field.text); pairPaste.field.text = "" }
+                        onClicked: win.askToPair(pairPaste.field.text) // the code stays until paired: it may only need a correction
                     }
                     BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
                     Item { Layout.fillHeight: true }

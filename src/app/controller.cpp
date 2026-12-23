@@ -275,8 +275,9 @@ void Controller::unlock(const QString &passcode)
             }
             v->clearKey();
             if (self->m_failures >= kWipeAfterFailures) {
-                self->wipe();
-                return self->say(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()));
+                if (self->wipe())
+                    self->say(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()));
+                return;
             }
             emit self->tick();
             self->say(tr("Wrong passcode. %n attempt(s) left before %1 erases its data.", nullptr,
@@ -326,13 +327,11 @@ void Controller::eraseUnreadable()
 {
     if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable)
         return;
-    wipe();
-    if (QFile::exists(m_dir + QStringLiteral("/vault.json")))
-        return say(tr("Could not erase the vault file. Check the storage and try again."));
-    say(tr("%1 erased its data.").arg(brandName()), "info");
+    if (wipe())
+        say(tr("%1 erased its data.").arg(brandName()), "info");
 }
 
-void Controller::wipe()
+bool Controller::wipe()
 {
     if (m_up)
         m_up->unregister();
@@ -347,6 +346,10 @@ void Controller::wipe()
     m_vaultUnreadable = false;
     setState(QStringLiteral("setup"));
     setPushStatus(tr("Push stopped. Restart %1 after setting it up again.").arg(brandName()));
+    if (!QFile::exists(m_dir + QStringLiteral("/vault.json")))
+        return true;
+    say(tr("Could not erase the vault file. Check the storage and try again."));
+    return false;
 }
 
 bool Controller::saveVault(const QJsonObject &before)

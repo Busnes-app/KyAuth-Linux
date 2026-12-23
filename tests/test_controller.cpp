@@ -496,6 +496,35 @@ private slots:
         QVERIFY(!c.vaultUnreadable());
     }
 
+    // The last wrong passcode erases the vault. The app says so only when the file is gone.
+    void eraseSaysWhatHappened_data()
+    {
+        QTest::addColumn<bool>("stuck");
+        QTest::newRow("erased") << false;
+        QTest::newRow("cannot be erased") << true;
+    }
+    void eraseSaysWhatHappened()
+    {
+        QFETCH(bool, stuck);
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        setUp(c);
+        c.lock();
+        c.m_failures = kWipeAfterFailures - 1;
+        const QString vault = dir.filePath(QStringLiteral("vault.json"));
+        if (stuck) // read already, and now something QFile::remove cannot delete
+            connect(&c, &Controller::busyChanged, this, [&c, vault] {
+                if (!c.busy() && QFile::remove(vault))
+                    QDir().mkpath(vault);
+            });
+        c.unlock(QStringLiteral("999999x"));
+        QTRY_VERIFY(!c.busy());
+        QCOMPARE(c.state(), QStringLiteral("setup"));
+        QCOMPARE(QFile::exists(vault), stuck);
+        QCOMPARE(c.notice().contains(QStringLiteral("erased its data")), !stuck);
+        QCOMPARE(c.notice().contains(QStringLiteral("Could not erase")), stuck);
+    }
+
     // A key derivation that fails (scrypt out of memory) checked nothing, so it is never counted.
     void failedDerivationIsNotCounted()
     {
@@ -1103,6 +1132,49 @@ private slots:
         QCOMPARE(window->property("page").toString(), QStringLiteral("settings"));
         c.unpair();
         QVERIFY2(c.notice().contains(origin) && !c.notice().contains(Controller::identityName()), qPrintable(c.notice()));
+    }
+
+    // The real QML: nothing typed is lost or ignored while the app works or after a no.
+    void typedTextSurvives()
+    {
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        // The vault is made with the first text, so a change meanwhile must not look accepted.
+        QTRY_VERIFY(item(window, "newPasscode"));
+        QVERIFY(item(window, "newPasscode")->isEnabled());
+        c.setBusy(true);
+        QVERIFY(!item(window, "newPasscode")->isEnabled());
+        c.setBusy(false);
+        setUp(c);
+
+        window->setProperty("page", QStringLiteral("connect"));
+        QTRY_VERIFY(item(window, "pairCode"));
+        QQuickItem *code = item(window, "pairCode");
+        code->setProperty("text", QStringLiteral("mistyped"));
+        QVERIFY(QMetaObject::invokeMethod(item(window, "pairButton"), "clicked"));
+        QCOMPARE(c.noticeKind(), QStringLiteral("danger"));
+        QCOMPARE(code->property("text").toString(), QStringLiteral("mistyped"));
+        const QString good = pairingCode(server);
+        code->setProperty("text", good);
+        c.setBusy(true);
+        QVERIFY(QMetaObject::invokeMethod(code, "accepted")); // Enter asks nothing it could not do
+        QTest::qWait(60);
+        QVERIFY(!item(window, "confirmQuestion"));
+        c.setBusy(false);
+        QVERIFY(QMetaObject::invokeMethod(code, "accepted"));
+        QTRY_VERIFY(item(window, "confirmQuestion"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item(window, "confirmQuestion"));
+        QCOMPARE(code->property("text").toString(), good);
+        c.lock(); // and nothing stays behind the lock
+        QTRY_VERIFY(!item(window, "pairCode"));
     }
 
     // The account the user confirmed is the one stored; until then nothing changes.

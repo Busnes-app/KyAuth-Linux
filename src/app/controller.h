@@ -115,7 +115,7 @@ private:
     // Saves the vault; on failure restores `before` and reports it.
     bool saveVault(const QJsonObject &before);
     void clearChallenge();
-    void wipe();
+    bool wipe(); // false if the vault file is still there
     QString unreadableNotice() const;
     void onUnlocked(ky::Vault vault);
 
