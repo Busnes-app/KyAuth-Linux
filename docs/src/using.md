@@ -2,7 +2,7 @@
 
 ## Codes
 
-Add a TOTP account using its `otpauth://totp/` link; Ubuntu Touch can also scan its QR code. Duplicate accounts are refused. Select a code to copy it; the clipboard is cleared after 30 seconds. Keep each service's recovery codes separately from this phone.
+Add a TOTP account using its `otpauth://totp/` link; Ubuntu Touch can also scan its QR code. Duplicate accounts are refused. Select a code to copy it; the clipboard is cleared after 30 seconds. Keep each service's recovery codes separately from this phone. To remove an account, hold its code.
 
 ## Sign-in approvals
 

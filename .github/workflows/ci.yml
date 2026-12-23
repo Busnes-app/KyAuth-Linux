@@ -18,13 +18,16 @@ concurrency:
 
 jobs:
   native-tests:
-    name: ${{ matrix.qt == 'qt6' && 'Test (qt6)' || 'Qt5 tests' }}
+    # The Krotri jobs keep the names they had before the brand builds.
+    name: ${{ matrix.qt == 'qt6' && 'Test (qt6)' || 'Qt5 tests' }}${{ matrix.brand == 'ky' && ' - Ky brand' || '' }}
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        qt: [qt5, qt6]
+        brand: [krotri, ky]
         include:
           # Qt 5.15 is what Ubuntu Touch ships; Qt 6 is what Nura's Plasma Mobile ships.
           - qt: qt5
@@ -47,7 +50,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libssl-dev dbus-daemon ${{ matrix.packages }}
       - name: Build
         run: |
-          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKY_BRAND=${{ matrix.brand }} -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
           cmake --build build
       - name: Test (require OpenSSL >= 3.5 and hybrid TLS)
         env:
@@ -57,7 +60,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-tls-${{ matrix.qt }}
+          name: native-tls-${{ matrix.qt }}-${{ matrix.brand }}
           path: build/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
@@ -71,7 +74,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-no-binaries.sh
-      - name: Brand output matches packaging/brand-build.json
+      - name: Release names match packaging/brand/krotri/brand-build.json
         run: python3 -I scripts/brand.py --check
       - name: Install Clickable
         run: pip install --user --require-hashes -r .github/requirements/clickable.txt

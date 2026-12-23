@@ -631,8 +631,26 @@ QVariantMap Controller::pairing() const
     const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
     if (p.isEmpty())
         return {};
-    return {{QStringLiteral("server"), originOf(p.value(QStringLiteral("serverUrl")).toString())},
+    return {{QStringLiteral("server"), shownOrigin(p.value(QStringLiteral("serverUrl")).toString())},
+            {QStringLiteral("userId"), p.value(QStringLiteral("userId")).toString()},
             {QStringLiteral("username"), p.value(QStringLiteral("username")).toString()}};
+}
+
+QVariantMap Controller::readPairing(const QString &code)
+{
+    if (!m_vault)
+        return {};
+    QString error;
+    const auto req = parsePairing(code, QDateTime::currentSecsSinceEpoch(), &error);
+    if (!req) {
+        say(error);
+        return {};
+    }
+    const QString host = QUrl(originOf(req->serverUrl)).host(QUrl::FullyEncoded);
+    return {{QStringLiteral("server"), shownOrigin(req->serverUrl)},
+            {QStringLiteral("userId"), req->userId},
+            {QStringLiteral("username"), req->username},
+            {QStringLiteral("krotri"), krotri() && host.endsWith(QLatin1String(".krotri.app"))}};
 }
 
 void Controller::pair(const QString &code)
@@ -692,8 +710,8 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
             && !pairingReplyVerified(proofKey, origin, body, reply, replyProof))
             return say(tr("The server's pairing reply could not be verified."));
         QString error;
-        auto ids = parseRegistration(status, reply, r.userId, &error);
-        if (!ids)
+        const auto deviceId = parseRegistration(status, reply, r.userId, &error);
+        if (!deviceId)
             return say(tr("Pairing failed: %1").arg(error));
         if (!m_vault)
             return say(tr("Locked before pairing finished. Pair again."), "warning");
@@ -701,8 +719,8 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
         m_vault->data.insert(QStringLiteral("pairing"),
                              QJsonObject{{QStringLiteral("serverUrl"), r.serverUrl},
                                          {QStringLiteral("username"), r.username},
-                                         {QStringLiteral("deviceId"), ids->first},
-                                         {QStringLiteral("userId"), ids->second},
+                                         {QStringLiteral("deviceId"), *deviceId},
+                                         {QStringLiteral("userId"), r.userId},
                                          {QStringLiteral("key"), storedKey},
                                          {QStringLiteral("push"), pushJson(sent)}});
         if (!saveVault(before))
@@ -719,11 +737,12 @@ void Controller::unpair()
     if (!m_vault)
         return;
     const QJsonObject before = m_vault->data;
+    const QString server = pairing().value(QStringLiteral("server")).toString();
     m_vault->data.remove(QStringLiteral("pairing"));
     if (!saveVault(before))
         return;
     clearChallenge();
-    say(tr("Unpaired. Also remove this device in your %1.").arg(identityName()), "info");
+    say(tr("Unpaired. Also remove this device in your account at %1.").arg(server), "info");
     emit pairingChanged();
     emit tick();
 }

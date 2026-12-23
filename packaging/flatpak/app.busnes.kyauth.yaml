@@ -50,6 +50,8 @@ modules:
         CTEST_OUTPUT_ON_FAILURE: '1'
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      # krotri or ky; the published repository is Krotri Auth.
+      - -DKY_BRAND=krotri
     sources:
       - type: dir
         path: ../..

@@ -62,15 +62,38 @@
   through `saveVault(before)`, which restores the in-memory data if the write fails.
 - The UnifiedPush connector accepts calls only with its token and only from the current owner
   of the chosen distributor's bus name.
-- Look (`src/app/theme.cpp`, ky-ui 0.22.0 `pairsForBrand('krotri')`): six light/dark pairs (Heather, Matter,
-  Keystone, Forest, Damson, Nord), Heather by default, plus System (default), Light or Dark. The choice lives in
-  `theme.ini` in the config dir, never in `vault.json` or `state.json`, and survives an erase.
-  A stored half becomes its pair with that half forced; a stored Busnes becomes Heather and
-  keeps its mode; anything removed or unknown becomes Heather following the system. Icons are the
-  Krotri mark on Heather, rendered from `packaging/icon.svg` (the click icon is full-bleed). System dark comes from Qt >= 6.5, else the XDG portal's
-  `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,
+- Brand (`KY_BRAND`, `cmake/brand.cmake`): `krotri` (default) or `ky`, chosen at configure time.
+  Names, legal links, operator line and default pair come from
+  `packaging/brand/<brand>/brand-build.json` (ky-ui's `scripts/brand.mjs` output, never edited);
+  the Krotri icons beside it are rendered from its `icon.svg` (the click icon is full-bleed), the Ky ones are KyAuth's. Never hard-code a brand name in QML or C++.
+  IDs, binary, D-Bus names and data paths are identical in both. Signed-out pages, connect and
+  settings end with `LegalFooter`; the Ky build has no legal links. No page asks for a server
+  address: the pairing code carries it.
+- Servers (owner, 2026-12-22): both brands pair with any valid https server; the Krotri build must
+  not refuse self-hosted Ky servers. Its connect page offers Krotri Account first, then a self-hosted
+  Ky server, which only changes the instructions. `askToPair` shows the code's own origin
+  (`Controller::readPairing`, ASCII host; `shownOrigin` shortens a long one from the start, never the
+  end) and account, and `pair()` runs only once confirmed. A second code does not replace an open
+  question. Call a server Krotri Account only when its host ends in `.krotri.app`; otherwise name its
+  origin.
+- The account is the user ID. It is what the question shows, what is stored, and what the server's
+  reply must name (`parseRegistration`). The username is only the code's word: show it through
+  `displayName` and call it not verified, because no server reply carries it.
+- Look (`src/app/theme.cpp`, ky-ui 0.22.0): six light/dark pairs per brand (Heather for krotri or
+  Busnes for ky, then Matter, Keystone, Forest, Damson, Nord), the brand's own by default, plus
+  System (default), Light or Dark. The choice lives in `theme.ini` in the config dir, never in
+  `vault.json` or `state.json`, and survives an erase. A stored half becomes its pair with that half
+  forced; the other brand's own pair or half becomes this one's and keeps its mode; anything retired
+  (Ocean, Ky) or unknown becomes the default following the system. System dark comes from Qt >= 6.5,
+  else the XDG portal's `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,
   warning and success are never the accent and always show a dot and a word; `tests/test_theme.cpp`
   ports ky-ui's `check-status-colours.mjs` gate. Copy new values from ky-ui, do not invent them.
+- Phones only (owner, 2026-12-22): no desktop layout, window size or shortcuts, and no desktop claim
+  in docs or metadata. `win.sideways` moves the tabs to the left edge on a phone on its side; that is
+  the only other layout. Pages use `Scrolling` and dialogs use `Sheet`: both scroll when short and
+  reveal the focused item, which keeps a field above an on-screen keyboard. Every control is at least
+  44 px, reachable by Tab, shows `FocusRing` and answers Enter. Do not declare properties where a
+  `Card`, `Scrolling` or `Sheet` is used: Qt 5.15 then drops its layout.
 - Type and shell: the suite face Space Grotesk (`fonts/Space_Grotesk`, OFL) is compiled into
   `qml.qrc` and registered by `ky::theme::loadBundledFonts()` before QML loads, as KyPost for
   Linux does; every package installs `SpaceGrotesk-OFL.txt`. QML follows the suite shell rules:

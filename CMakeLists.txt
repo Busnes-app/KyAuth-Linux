@@ -1,10 +1,17 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.19)
 project(kyauth VERSION 0.6.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
+
+# krotri: Krotri Auth, Heather by default. ky: KyAuth for self-hosted servers, Busnes by default.
+set(KY_BRAND krotri CACHE STRING "Brand build: krotri or ky")
+set_property(CACHE KY_BRAND PROPERTY STRINGS krotri ky)
+set(KYAUTH_BRAND_OUT ${CMAKE_BINARY_DIR}/brand)
+include(cmake/brand.cmake)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${KYAUTH_BRAND_DIR}/brand-build.json)
 
 # Ubuntu Touch: Ubuntu Push via Lomiri PushClient, click layout. Otherwise UnifiedPush over D-Bus.
 option(KYAUTH_UBUNTU_TOUCH "Build the Ubuntu Touch click flavor" OFF)
@@ -52,14 +59,14 @@ add_library(kyauthapp STATIC
     src/app/controller.cpp
     src/app/theme.cpp
     src/app/unifiedpush.cpp)
-target_include_directories(kyauthapp PUBLIC src/app)
+target_include_directories(kyauthapp PUBLIC src/app ${KYAUTH_BRAND_OUT})
 target_link_libraries(kyauthapp PUBLIC kyauthcore
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::DBus)
 if(KYAUTH_UBUNTU_TOUCH)
     target_compile_definitions(kyauthapp PUBLIC KYAUTH_UBUNTU_TOUCH)
 endif()
 
-add_executable(kyauth src/app/main.cpp qml/qml.qrc)
+add_executable(kyauth src/app/main.cpp qml/qml.qrc qml/brand-${KY_BRAND}.qrc)
 target_link_libraries(kyauth PRIVATE kyauthapp
     Qt${QT_VERSION_MAJOR}::Qml Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2)
 
@@ -85,24 +92,27 @@ if(KYAUTH_UBUNTU_TOUCH)
     install(TARGETS kyauth DESTINATION .)
     configure_file(packaging/click/manifest.json.in ${CMAKE_BINARY_DIR}/manifest.json @ONLY)
     install(FILES ${CMAKE_BINARY_DIR}/manifest.json
-                  packaging/click/kyauth.apparmor packaging/click/kyauth.desktop
+                  packaging/click/kyauth.apparmor ${KYAUTH_BRAND_OUT}/kyauth.desktop
                   packaging/click/push-helper.json packaging/click/push-helper.apparmor
-                  packaging/click/kyauth.png # full-bleed: Lomiri draws the rounded shape
             DESTINATION .)
+    # Full-bleed: Lomiri draws the rounded shape.
+    install(FILES ${KYAUTH_BRAND_DIR}/click.png DESTINATION . RENAME kyauth.png)
     install(FILES fonts/Space_Grotesk/OFL.txt DESTINATION . RENAME SpaceGrotesk-OFL.txt)
     install(PROGRAMS packaging/click/push-helper DESTINATION .)
 else()
     include(GNUInstallDirs)
     install(TARGETS kyauth DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(FILES packaging/nura/app.busnes.kyauth.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES packaging/nura/app.busnes.kyauth.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES ${KYAUTH_BRAND_OUT}/app.busnes.kyauth.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES ${KYAUTH_BRAND_OUT}/app.busnes.kyauth.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     configure_file(packaging/nura/app.busnes.kyauth.service.in ${CMAKE_BINARY_DIR}/app.busnes.kyauth.service @ONLY)
     install(FILES ${CMAKE_BINARY_DIR}/app.busnes.kyauth.service DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
-    install(FILES packaging/kyauth.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/192x192/apps
-            RENAME app.busnes.kyauth.png)
     # AppStream (software centres, Flatpak) looks for 64, 128 or scalable icons.
-    install(FILES packaging/nura/app.busnes.kyauth-128.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
-            RENAME app.busnes.kyauth.png)
+    foreach(size 128 192 512)
+        if(EXISTS ${KYAUTH_BRAND_DIR}/icon-${size}.png) # only the Krotri artwork has a 512 px master
+            install(FILES ${KYAUTH_BRAND_DIR}/icon-${size}.png RENAME app.busnes.kyauth.png
+                    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps)
+        endif()
+    endforeach()
     # The bundled Space Grotesk (in qml.qrc) ships with its licence.
     install(FILES fonts/Space_Grotesk/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/app.busnes.kyauth
             RENAME SpaceGrotesk-OFL.txt)
@@ -116,10 +126,10 @@ if(KYAUTH_TESTS)
         target_link_libraries(test_${t} PRIVATE kyauthcore Qt${QT_VERSION_MAJOR}::Test)
         add_test(NAME ${t} COMMAND test_${t})
     endforeach()
-    add_executable(test_controller tests/test_controller.cpp qml/qml.qrc)
+    add_executable(test_controller tests/test_controller.cpp qml/qml.qrc qml/brand-${KY_BRAND}.qrc)
     target_link_libraries(test_controller PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Qml Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2)
-    target_compile_definitions(test_controller PRIVATE KYAUTH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(test_controller PRIVATE KYAUTH_BRAND_DIR="${KYAUTH_BRAND_DIR}")
     add_test(NAME controller COMMAND test_controller)
     # Suite pairs: the ky-ui status colour gate and saved-choice migration.
     add_executable(test_theme tests/test_theme.cpp)

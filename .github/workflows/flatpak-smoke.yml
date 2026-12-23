@@ -34,13 +34,16 @@ jobs:
           sudo apt-get update
           # elfutils: flatpak-builder strips binaries with eu-strip.
           sudo apt-get install -y --no-install-recommends \
-            flatpak flatpak-builder ostree appstream desktop-file-utils elfutils
+            flatpak flatpak-builder ostree appstream desktop-file-utils elfutils cmake
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
       - name: Validate metadata
         run: |
-          appstreamcli validate --no-net packaging/nura/app.busnes.kyauth.metainfo.xml
-          desktop-file-validate packaging/nura/app.busnes.kyauth.desktop
+          for brand in krotri ky; do
+            cmake -DKY_BRAND=$brand -DKYAUTH_BRAND_OUT="$RUNNER_TEMP/$brand" -P cmake/brand.cmake
+            appstreamcli validate --no-net "$RUNNER_TEMP/$brand/app.busnes.kyauth.metainfo.xml"
+            desktop-file-validate "$RUNNER_TEMP/$brand/app.busnes.kyauth.desktop"
+          done
 
       # Flathub's CDN drops pulls now and then; flatpak install resumes, so retry it.
       - name: Install runtime and SDK

@@ -36,6 +36,9 @@ canonical origin of `serverUrl` (`originOf`):
   over the exact reply bytes, compared in constant time. Missing or wrong: "The server's pairing
   reply could not be verified." and nothing is saved.
 
+The reply must carry `device.userId`, equal to the code's `userId`. Otherwise it is refused and nothing
+is saved, for QR and PIN pairing alike. The reply carries no username, so the app shows the code's as not verified.
+
 `b64url` has no padding. Requires a KyIdentity release with pairing proof. PIN pairing is
 unchanged (`pinCode` + `userId`, no header). Golden vector: `tests/test_protocol.cpp`
 (`pairingProofVector`).

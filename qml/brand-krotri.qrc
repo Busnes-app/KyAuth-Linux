@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="logo.png">../packaging/brand/krotri/logo.png</file>
+    </qresource>
+</RCC>

@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include "brand.h"
+
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -24,8 +26,7 @@ QColor hex(const char *value) { return QColor(QLatin1String(value)); }
 // Suite palettes without a pressed colour use ky-ui's derived panel hover: 7% ink over the panel.
 Half make(const char *id, const char *name, const char *pair, bool dark, const char *bg, const char *panel,
           const char *ink, const char *inkStrong, const char *accent, const char *accentSoft, const char *line,
-          const char *accentInk, const char *pressed = nullptr, const char *danger = nullptr,
-          const char *success = nullptr)
+          const char *accentInk, const char *pressed = nullptr, const char *danger = nullptr, const char *success = nullptr)
 {
     Half h{QLatin1String(id), QLatin1String(name), QLatin1String(pair), dark,
            hex(bg), hex(panel), {}, hex(inkStrong), hex(ink), hex(accent), hex(accentSoft), hex(line),
@@ -43,9 +44,6 @@ Half make(const char *id, const char *name, const char *pair, bool dark, const c
 const QHash<QString, QStringList> &aliases()
 {
     static const QHash<QString, QStringList> a{
-        // Heather, Krotri's own pair, took the place of Busnes.
-        {QStringLiteral("heather-light"), {QStringLiteral("busnes-light"), QStringLiteral("Busnes Light")}},
-        {QStringLiteral("heather-dark"), {QStringLiteral("busnes-dark"), QStringLiteral("Busnes Dark")}},
         {QStringLiteral("light-matter"), {QStringLiteral("Light Matter")}},
         {QStringLiteral("dark-matter"), {QStringLiteral("Dark Matter"), QStringLiteral("Current")}},
         {QStringLiteral("forest"), {QStringLiteral("Forest")}},
@@ -64,12 +62,19 @@ bool validMode(const QString &mode)
 
 const QList<Half> &halves()
 {
-    // Lines with alpha are #AARRGGBB, as QML reads them.
+    // Lines with alpha are #AARRGGBB, as QML reads them. Busnes keeps its tokens.css values.
     static const QList<Half> all{
+#if KY_BRAND_KROTRI
         make("heather-light", "Heather Light", "heather-pair", false, "#f3f4f7", "#ffffff", "#4c5061", "#1b1e2b",
              "#5b4482", "#ece8f5", "#c8cbd6", "#ffffff"),
         make("heather-dark", "Heather Dark", "heather-pair", true, "#1e212b", "#282c38", "#bcc1d4", "#eff1f7",
              "#baa6e3", "#35314a", "#43485c", "#1e212b"),
+#else
+        make("busnes-light", "Busnes Light", "busnes-pair", false, "#f8f6f0", "#ffffff", "#566461", "#182326",
+             "#bf3f18", "#fbf0ec", "#38182326", "#ffffff", "#f2efe7"),
+        make("busnes-dark", "Busnes Dark", "busnes-pair", true, "#182326", "#1f2b2e", "#b3bcb8", "#f2efe8",
+             "#f5865f", "#2b2622", "#3df2efe8", "#182326", "#2b383a"),
+#endif
         make("light-matter", "Matter Light", "matter-pair", false, "#f5efe5", "#fff8ee", "#4c3d32", "#2d1f15",
              "#805a39", "#e2d0b8", "#d4c7b5", "#ffffff"),
         make("dark-matter", "Matter Dark", "matter-pair", true, "#1d1b19", "#292725", "#cfc6bb", "#f0e9df",
@@ -99,7 +104,12 @@ const QList<Half> &halves()
 const QList<Pair> &pairs()
 {
     static const QList<Pair> all{
+        // The build's own pair comes first and is the default: half() and migrate() fall back to it.
+#if KY_BRAND_KROTRI
         {QStringLiteral("heather-pair"), QStringLiteral("Heather"), QStringLiteral("heather-light"), QStringLiteral("heather-dark")},
+#else
+        {QStringLiteral("busnes-pair"), QStringLiteral("Busnes"), QStringLiteral("busnes-light"), QStringLiteral("busnes-dark")},
+#endif
         {QStringLiteral("matter-pair"), QStringLiteral("Matter"), QStringLiteral("light-matter"), QStringLiteral("dark-matter")},
         {QStringLiteral("keystone-pair"), QStringLiteral("Keystone"), QStringLiteral("keystone-light"), QStringLiteral("keystone-dark")},
         {QStringLiteral("forest-pair"), QStringLiteral("Forest"), QStringLiteral("forest-light"), QStringLiteral("forest")},
@@ -132,9 +142,16 @@ Choice migrate(const QString &saved, const QString &mode)
     for (const Half &h : halves())
         if (h.id == value || h.name == value || aliases().value(h.id).contains(value))
             return {h.pair, h.dark ? QStringLiteral("dark") : QStringLiteral("light")};
-    if (value == QLatin1String("system") || value == QLatin1String("busnes-pair"))
-        return {QStringLiteral("heather-pair"), keep};
-    return {QStringLiteral("heather-pair"), QStringLiteral("system")};
+    // The other build's own pair becomes this build's: a pair keeps its mode, a half forces its own.
+    const QString standard = QStringLiteral(KY_DEFAULT_PAIR);
+    if (value == QLatin1String("system") || value == QLatin1String("busnes-pair") || value == QLatin1String("heather-pair"))
+        return {standard, keep};
+    const QString half = value.toLower().replace(QLatin1Char(' '), QLatin1Char('-')); // saved as an ID or a name
+    if (half == QLatin1String("busnes-light") || half == QLatin1String("heather-light"))
+        return {standard, QStringLiteral("light")};
+    if (half == QLatin1String("busnes-dark") || half == QLatin1String("heather-dark"))
+        return {standard, QStringLiteral("dark")};
+    return {standard, QStringLiteral("system")};
 }
 
 QColor mix(const QColor &a, int percent, const QColor &b)

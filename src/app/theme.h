@@ -33,9 +33,8 @@ const QList<Pair> &pairs();
 const Half &half(const QString &pairId, bool dark);
 
 // A saved pair keeps its mode. A saved half ID, name or alias selects its pair with that half
-// forced (Forest Dark -> Forest, Dark). Heather took the place of Busnes, so a saved Busnes becomes
-// Heather and keeps its mode. Anything else, including removed palettes, is Heather
-// following the system.
+// forced (Nord Light -> Nord, Light). The other brand's own pair becomes this build's the same way,
+// so a saved Busnes Dark is Heather, Dark in Krotri Auth. Anything else, including removed palettes, is the build's default following the system.
 Choice migrate(const QString &saved, const QString &mode = {});
 
 // CSS color-mix(in srgb, a p%, b) on encoded channels, as ky-ui computes its tints.

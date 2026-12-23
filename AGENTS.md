@@ -20,6 +20,8 @@ CredentialProvider) are not ported.
 
 - Build and test: `cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && ctest --test-dir build`.
 - Ubuntu Touch click: `clickable build --arch arm64 --accept-review-errors` (Clickable >= 8.9).
+- `-DKY_BRAND=krotri|ky` picks the brand (default `krotri`); test both when touching themes, names or
+  packaging. Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
 - moc cannot parse raw string literals containing `//` or `)`; use ordinary literals in
   `Q_OBJECT` files.
 
@@ -32,7 +34,9 @@ CredentialProvider) are not ported.
 - `ctest`: core vectors (RFC 8291, RFC 7914, RFC 6238, KyAuth-Android golden strings);
   `controller`, which drives `Controller` through a `request()` override (no network) for the
   lock, save-failure, push-requeue, refresh and pairing-proof rules, plus the real QML for request binding and
-  the appearance page; `theme`, the ky-ui status colour gate (180 checks) and saved-choice
+  the appearance page, every page on a phone both ways up (`everyPageFits`: nothing off the side,
+  44 px controls; `KYAUTH_TEST_CAPTURE_DIR=<dir>` saves screenshots), keyboard focus and
+  the server shown before pairing (`connectShowsTheServerFirst`); `theme`, the ky-ui status colour gate (180 checks) and saved-choice
   migration; and `qml_smoke`, which drives the real QML through setup, add account, every
   page, every theme half and lock and fails on any
   QML warning.
@@ -75,7 +79,7 @@ CredentialProvider) are not ported.
   for it with the configuration's own optimisation flags: glibc fortifies only when
   optimising, and GCC on Debian/Ubuntu sets the level from those flags alone, so an
   unoptimised probe misses it and the fallback define lowers it.
-- Code scanning (`.github/workflows/codeql.yml`): CodeQL on the C++ from a Qt 6 build, and on the workflows; push, pull request and weekly.
+- Code scanning (`.github/workflows/codeql.yml`): CodeQL on the C++ from a Qt 6 build, and on the workflows; push to `master`, pull requests to any base, and weekly.
 
 # Engineering principles
 
