@@ -19,7 +19,7 @@ class UnifiedPush;
 // Everything the QML sees. Secrets live only in m_vault while unlocked.
 class Controller : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QString state READ state NOTIFY stateChanged)          // setup | locked | unlocked
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)          // setup | locked | unlocked | blocked
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     Q_PROPERTY(QString noticeKind READ noticeKind NOTIFY noticeChanged) // danger | warning | success | info
@@ -28,10 +28,16 @@ class Controller : public QObject {
     Q_PROPERTY(bool vaultUnreadable READ vaultUnreadable NOTIFY tick) // the last unlock could not read the vault
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY tick)
     Q_PROPERTY(int unreadableAccounts READ unreadableAccounts NOTIFY tick) // kept in the vault, not in `accounts`
+    // The vault holds something this version does not know: codes are shown and nothing is changed.
+    Q_PROPERTY(bool readOnly READ readOnly NOTIFY tick)
+    // The server gave no clear yes to the last unpairing: try again, or forget the pairing here only.
+    Q_PROPERTY(bool unpairOpen READ unpairOpen NOTIFY tick)
     Q_PROPERTY(QVariantMap pairing READ pairing NOTIFY pairingChanged)
     Q_PROPERTY(QString pushStatus READ pushStatus NOTIFY pushStatusChanged)
     Q_PROPERTY(QString pushState READ pushState NOTIFY pushStatusChanged)   // ready | waiting | error
     Q_PROPERTY(QVariantMap challenge READ challenge NOTIFY tick)
+    // Why the app does not even open its data folder; only in the state "blocked".
+    Q_PROPERTY(QString blocked READ blocked CONSTANT)
     Q_PROPERTY(bool ubuntuTouch READ ubuntuTouch CONSTANT)
     Q_PROPERTY(bool qrScanner READ qrScanner CONSTANT)
     Q_PROPERTY(QString license READ license CONSTANT)
@@ -45,8 +51,9 @@ class Controller : public QObject {
     Q_PROPERTY(QString privacyUrl READ privacyUrl CONSTANT)
 
 public:
-    Controller(const QString &dataDir, const ky::ScryptParams &kdf, QObject *parent = nullptr);
-    ~Controller() override;
+    // `owner` is this process's hold on the folder. Without one the folder is only watched, which is for tests.
+    Controller(const QString &dataDir, const ky::ScryptParams &kdf, std::shared_ptr<ky::Owner> owner = {},
+               QObject *parent = nullptr);
 
     void startPush(); // Nura: UnifiedPush over D-Bus. Ubuntu Touch push starts from QML.
 
@@ -59,10 +66,13 @@ public:
     bool vaultUnreadable() const { return m_vaultUnreadable; }
     QVariantList accounts() const;
     int unreadableAccounts() const;
+    bool readOnly() const { return m_readOnly; }
+    bool unpairOpen() const { return m_unpairOpen && !pairing().isEmpty(); }
     QVariantMap pairing() const;
     QString pushStatus() const { return m_pushStatus; }
     QString pushState() const;
     QVariantMap challenge() const;
+    QString blocked() const;
     bool ubuntuTouch() const;
     bool qrScanner() const;
     QString license() const;
@@ -88,9 +98,11 @@ public:
     // pair() would refuse (with a notice).
     Q_INVOKABLE QVariantMap readPairing(const QString &code);
     Q_INVOKABLE void pair(const QString &code);
-    // Asks the server to remove this device, then forgets the pairing. Kept only when the server says the
-    // account needs this phone, or when that could not be saved.
+    // Asks the server to remove this device, and forgets the pairing only once it has said yes: the account
+    // may need this phone to sign in.
     Q_INVOKABLE void unpair();
+    // Forgets the pairing without the server's yes. Only after unpair() did not get one.
+    Q_INVOKABLE void forgetPairing();
     // `challengeId` is the request the screen showed; a replaced request is refused.
     Q_INVOKABLE void approve(const QString &challengeId, const QString &digits);
     Q_INVOKABLE void deny(const QString &challengeId);
@@ -116,15 +128,20 @@ private:
     void say(const QString &text, const char *kind = "danger");
     void setPushStatus(const QString &s);
     void loadState();
-    bool saveState() const;
-    // Saves the vault; on failure restores `before` and reports it.
-    bool saveVault(const QJsonObject &before);
+    ky::Result saveState();
+    void keepState(); // saveState(), again and again until the disk confirms it
+    void readStateAgain(); // when somebody else wrote it
+    // Saves the vault. If nothing was written, restores `before` and reports it.
+    ky::Result saveVault(const QJsonObject &before);
+    bool refuseReadOnly(); // true, with a notice, when nothing may be changed
+    // Says that something was saved, and adds it when the disk did not confirm that.
+    void saySaved(const ky::Result &r, const QString &text, const char *kind = "success");
+    QString diskProblem(int error) const;
     void clearChallenge();
-    bool wipe(); // false, with a notice and nothing else changed, if the vault file could not be erased
+    // Says `done`, and what is not. False, with nothing else changed, if the vault file could not be erased.
+    bool wipe(const QString &done, const char *kind);
     QString vaultPath() const { return m_dir + QStringLiteral("/vault.json"); }
     bool vaultThere() const; // also when it cannot be read, or is a link to storage that is away
-    // The folder this copy locked is still the one at its path; another copy may own a new one there.
-    bool ownsFolder() const;
     void dropPairing(const QString &notice);
     QString unreadableNotice() const;
     void resetFailures();
@@ -149,9 +166,10 @@ protected:
 
 private:
     friend class TestController;
+    friend class TestChains;
 
     QString m_dir;
-    int m_dirFd = -1; // keeps the folder's identity from being reused
+    std::shared_ptr<ky::Owner> m_owner;
     ky::ScryptParams m_kdf;
     QString m_state;
     bool m_busy = false;
@@ -167,13 +185,18 @@ private:
     QHash<QString, qint64> m_answered; // challenge ID -> expiry: answered, never shown again
     QHash<QString, bool> m_unsure; // challenge ID -> approved: sent, and no word whether it arrived
     bool m_vaultUnreadable = false;
+    bool m_unknownInside = false; // ...because its passcode is right and its contents are not a vault
+    bool m_readOnly = false;
+    bool m_unpairOpen = false;
     QTimer m_ticker;
     QNetworkAccessManager m_net;
     UnifiedPush *m_up = nullptr;
 
     // state.json: not secret, readable while locked.
+    QByteArray m_stateFile; // its bytes as last read or written
     int m_failures = 0;
     bool m_stateUnsaved = false;
+    qint64 m_stateRetryMs = 0;
     qint64 m_lastFailureMs = 0;
     QString m_upToken;
     QString m_latestToken; // UnifiedPush endpoint or Ubuntu Push token

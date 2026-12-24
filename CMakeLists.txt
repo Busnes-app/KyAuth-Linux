@@ -50,6 +50,8 @@ add_compile_definitions(QT_NO_CAST_FROM_ASCII KYAUTH_VERSION="${PROJECT_VERSION}
 
 add_library(kyauthcore STATIC
     src/core/crypto.cpp
+    src/core/disk.cpp
+    src/core/keepjson.cpp
     src/core/protocol.cpp
     src/core/totp.cpp
     src/core/vault.cpp)
@@ -124,11 +126,21 @@ endif()
 if(KYAUTH_TESTS)
     enable_testing()
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
-    foreach(t crypto protocol totp vault)
+    foreach(t crypto protocol totp vault disk)
         add_executable(test_${t} tests/test_${t}.cpp)
         target_link_libraries(test_${t} PRIVATE kyauthcore Qt${QT_VERSION_MAJOR}::Test)
         add_test(NAME ${t} COMMAND test_${t})
     endforeach()
+    # tests/disk_steps.h spoils these calls of src/core/disk.cpp, one at a time.
+    set(KYAUTH_DISK_STEPS open write fsync syncfs rename renameat2 link unlink flock)
+    list(TRANSFORM KYAUTH_DISK_STEPS PREPEND "-Wl,--wrap=")
+    target_link_options(test_disk PRIVATE ${KYAUTH_DISK_STEPS})
+    # Every change that takes more than one step, stopped at each of them, and what the next start finds.
+    add_executable(test_chains tests/test_chains.cpp)
+    target_link_libraries(test_chains PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test)
+    target_link_options(test_chains PRIVATE ${KYAUTH_DISK_STEPS})
+    add_test(NAME chains COMMAND test_chains)
+    set_tests_properties(chains PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(test_controller tests/test_controller.cpp qml/qml.qrc qml/brand-${KY_BRAND}.qrc)
     target_link_libraries(test_controller PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test
         Qt${QT_VERSION_MAJOR}::Qml Qt${QT_VERSION_MAJOR}::Quick Qt${QT_VERSION_MAJOR}::QuickControls2)
@@ -158,7 +170,9 @@ if(KYAUTH_TESTS)
     # The built app beside an existing KyAuth's data.
     add_executable(test_two_apps tests/test_two_apps.cpp)
     target_link_libraries(test_two_apps PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test)
+    set(KYAUTH_RELEASED_APP "" CACHE FILEPATH "A KyAuth program built from a release tag, to run beside this one")
     target_compile_definitions(test_two_apps PRIVATE KYAUTH_APP="$<TARGET_FILE:kyauth>"
+        KYAUTH_RELEASED_APP="${KYAUTH_RELEASED_APP}"
         KYAUTH_OLD_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/kyauth-0.5.0")
     add_test(NAME two_apps COMMAND "${DBUS_RUN_SESSION}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf" -- $<TARGET_FILE:test_two_apps>)

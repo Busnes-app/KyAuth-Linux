@@ -6,11 +6,14 @@
 - On its side, the phone shows its tabs at the left. Dialogs scroll when the screen is short, and the focused field scrolls into view above an on-screen keyboard. Controls show keyboard focus and are at least 44 px.
 - The source builds two apps. **KyAuth** stays the app people already have: same name, look, ID, data and updates, now the default build (`-DKY_BRAND=ky`). **Krotri Auth** (`-DKY_BRAND=krotri`, Heather theme) is a separate app with its own ID (`com.krotri.auth`, Ubuntu Touch click `auth.krotri`), data folder and push registration; it never touches KyAuth's data and is not released yet. CMake 3.19 is now required.
 - After an update the app always shows the new version's screens. Qt kept compiled screens in the user's cache and could take old ones for current, because every file in a Flatpak has the same date; that cache is now off.
-- "Unpair" now also removes the phone on the server. If the server needs this phone for signing in, it stays paired and says so. If the server does not answer, the phone is unpaired and the notice says to remove it on the server.
+- "Unpair" now also removes the phone on the server. If the server needs this phone for signing in, it stays paired and says so. If the server does not confirm it, the phone stays paired, and you can try again or remove the pairing from this phone only.
 - When an answer to a sign-in request gets no reply, KyAuth says that it may have arrived. It used to say "Not sent".
 - Accounts in the vault that this version cannot read are counted and shown. They stay in the vault unchanged.
-- KyAuth never writes a new vault over one that is already there, starts at once after a crash, and changes nothing if its data folder was replaced while it was open. An erase or a wrong passcode also holds after a sudden loss of power.
-- The release check reads the program inside a Flatpak or click and compares every permission.
+- KyAuth never writes a new vault over one that is already there, and never over one that another copy changed. It keeps out while an older version is still open, and says so. It starts at once after a crash.
+- When the phone's storage does not confirm a change, KyAuth says so instead of calling it saved. A passcode is checked only once the attempt is recorded for certain.
+- A vault with parts from a newer version shows its codes and is not changed. What this version does not know is kept as it is.
+- Erasing a vault that is a link deletes the vault it leads to, but no other file, and names what is left.
+- The release check reads the program inside a Flatpak or click and compares every permission, the names and the icons.
 - A pairing code stays in its field until pairing succeeds, so a typing error can be corrected. The passcode fields are locked while the vault is being created. After too many wrong passcodes, KyAuth says its data is erased only if the file is really gone.
 - Themes follow ky-ui 0.22.0: Keystone and Damson join Matter, Forest and Nord; Ocean and Ky are retired. A saved retired theme becomes the build's default following the system.
 - New Krotri icon in Krotri Auth. The setup, lock, connect and settings pages end with the EULA and Privacy Policy links and "Krotri, built on Ky Technologies."

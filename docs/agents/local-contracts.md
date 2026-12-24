@@ -43,7 +43,7 @@
   typed Base32 setup key with a name (`Controller::addKey`).
 - Wrong passcodes: delays 0/5/30/300 s; the 5th consecutive failure erases local data.
   Unlock derives the key first (`Vault::derive`, worker thread), then counts and saves the
-  attempt, then checks the GCM tag (`Vault::unseal`). An attempt that could not be saved, a
+  attempt, then checks the GCM tag (`Vault::unseal`). An attempt the disk did not confirm, a
   failed key derivation (scrypt out of memory), or a vault file that `Vault::readable`
   refuses (open, format, version, KDF header: power-of-two N below 2^(16r)) checked nothing, so it is
   uncounted and never erases; an unreadable file makes the lock page offer a confirmed
@@ -58,20 +58,31 @@
   pushes and drops the oldest.
 - Approve/deny carry the challenge ID the screen showed; the controller refuses any other,
   and the QML clears a typed number when the shown request changes.
-- One process owns the data directory (`ownFolder`, a kernel lock on `kyauth.lock` taken in `main()` before
-  anything is read). Not `QLockFile`: it also believes the process ID in the file. If the folder is replaced
-  at its path (`ownsFolder`), this process writes and erases nothing there. Every vault change goes through
-  `saveVault(before)`, which restores the in-memory data if the write fails. Writes and removals sync the
-  folder; a failed folder sync is not a failed save, because the new file is already in place.
-- Never write over a vault: `createPasscode` refuses when a file or link is there, and an opened vault with
-  nothing readable inside stays locked. An erase removes the vault first; if that fails, the count of wrong
-  passcodes stays and the app says so.
+- One process owns the data directory (`ky::Owner`, `src/core/disk.h`, taken in `main()` before anything is read).
+  It holds two files with the kernel's lock: `kyauth.lock`, for released versions, and `owner.lock`, which they do
+  not know. Released versions use `QLockFile`. It respects the kernel's lock on its file even when the file looks
+  stale, but as it quits it deletes the file by name, whoever holds it by then; `Owner::holds` takes it again.
+  Any lock that fails refuses, and the window says why (state `blocked`). Lock files, never the folder: Ubuntu
+  Touch's AppArmor rules allow no lock on the folder itself.
+- Every write goes through `writeFile` and has three outcomes, `No`, `Yes` and `Unsure` (in place, but the disk did
+  not confirm it). Never call `Unsure` saved without saying so, and never undo it in memory. Just before the
+  file is put in place it checks the owner and, for the vault, that the file still holds what was read. A new vault
+  is put in place with `RENAME_NOREPLACE` (or `link`), never over anything.
+- A vault change goes through `saveVault(before)`, which restores the in-memory data if nothing was written.
+  `keepJson` keeps the bytes of everything a change leaves alone. A vault with a part whose form is not known
+  (`knownShape`) is read-only; so is every server request that would need a change here.
+- An erase removes our entry, and what a link leads to only if it is this user's regular file in the vault's
+  format; anything else that may hold codes is named to the person. The vault goes first; if that fails, the count
+  of wrong passcodes stays. An opened vault with nothing readable inside stays locked.
+- `tests/test_chains.cpp` stops every chain at every disk step. A new chain, or a new disk call in
+  `src/core/disk.cpp`, gets a row there or a `--wrap` in `CMakeLists.txt`.
 - `accounts()` leaves out entries this version cannot read; `unreadableAccounts` counts them, the vault page
   says so, and they stay in the file as they are.
 - No answer (or 5xx, or an unreadable 2xx) is not "not sent". A push answer may have counted, a pairing may
   exist, and the server may already know a new push address: say so, or send again. An approval that may
   have counted is not forgotten when a later denial is refused.
-- `unpair()` asks the server first (`docs/push-contract.md`, Ending a pairing).
+- `unpair()` asks the server first and keeps the pairing until it says yes (`docs/push-contract.md`, Ending a
+  pairing). `forgetPairing()` is the person's own choice after that, with its warning.
 - Notifications are fixed text, since they can show on the lock screen (`tests/test_two_apps.cpp`).
 - The UnifiedPush connector accepts calls only with its token and only from the current owner
   of the chosen distributor's bus name.

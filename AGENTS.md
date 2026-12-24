@@ -62,8 +62,11 @@ CredentialProvider) are not ported.
   `KYAUTH_REQUIRE_PQ_TLS=1` when qualifying PQ; see `docs/native-tls-evidence.md`.
   Refusals must send no HTTP bytes; weak fixtures need successful low-security
   controls. It uses the OpenSSL CLI for throwaway certificates, not live secrets.
+- `disk` and `chains` spoil each disk call in turn (`tests/disk_steps.h`): it fails, it works and says no, or
+  nothing is written from there on. `chains` then starts the app again and compares.
 - `two_apps` starts the built app in a home that holds v0.5.0's data (`tests/data/kyauth-0.5.0`): KyAuth
-  uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, a start after a crash,
+  uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, one from a release beside it
+  (`-DKYAUTH_RELEASED_APP=<program built from a release tag>`; CI builds v0.5.0), a start after a crash,
   what a notification says while locked, and that no compiled QML reaches the user's cache.
 - `tests/test_channel.py` (needs `ostree` and `dpkg-deb`; run by the Flatpak job) checks
   `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it

@@ -1,15 +1,9 @@
 #include "vault.h"
+#include "keepjson.h"
 
 #include <QFile>
-#include <QFileInfo>
 #include <QJsonDocument>
-#include <QSaveFile>
 #include <QSet>
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
 
 namespace ky {
@@ -30,22 +24,11 @@ bool isRun(const QString &pin)
     return up == n || down == n || same == n;
 }
 
-// A rename or removal is on the disk only once its folder is. Without that, pulling the battery could
-// bring back an erased vault or forget a wrong passcode. There is nothing to report: the change is
-// already what every reader sees, so a caller told "failed" would undo in memory what the file holds.
-void syncFolderOf(const QString &path)
-{
-    const int fd = ::open(QFile::encodeName(QFileInfo(path).path()).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0)
-        return;
-    ::fsync(fd);
-    ::close(fd);
-}
-
 struct Header {
     ScryptParams params;
     QByteArray salt;
     QByteArray sealed;
+    QByteArray file;
 };
 
 // Everything that can fail before a passcode is involved.
@@ -54,11 +37,12 @@ std::optional<Header> readHeader(const QString &path)
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return std::nullopt;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    if (o.value(QStringLiteral("v")).toInt() != 1)
-        return std::nullopt;
-    const QJsonObject kdf = o.value(QStringLiteral("kdf")).toObject();
     Header h;
+    h.file = f.readAll();
+    const QJsonObject o = QJsonDocument::fromJson(h.file).object();
+    const QJsonObject kdf = o.value(QStringLiteral("kdf")).toObject();
+    if (o.value(QStringLiteral("v")).toInt() != 1 || kdf.value(QStringLiteral("alg")).toString() != QLatin1String("scrypt"))
+        return std::nullopt;
     h.params.n = quint64(kdf.value(QStringLiteral("n")).toDouble());
     h.params.r = quint32(kdf.value(QStringLiteral("r")).toInt());
     h.params.p = quint32(kdf.value(QStringLiteral("p")).toInt());
@@ -102,8 +86,8 @@ int retryDelaySeconds(int failures)
     return failures < 0 ? 0 : delays[qMin(failures, 4)];
 }
 
-std::optional<Vault> Vault::create(const QString &path, const QString &passcode, const ScryptParams &params,
-                                   const QJsonObject &data)
+std::optional<Vault> Vault::make(const QString &path, const QString &passcode, const ScryptParams &params,
+                                 const QJsonObject &data)
 {
     Vault v;
     v.data = data;
@@ -111,7 +95,16 @@ std::optional<Vault> Vault::create(const QString &path, const QString &passcode,
     v.m_params = params;
     v.m_salt = randomBytes(16);
     v.m_key = scrypt(passcode.toUtf8(), v.m_salt, params);
-    if (v.m_key.isEmpty() || !v.save())
+    if (v.m_key.isEmpty())
+        return std::nullopt;
+    return v;
+}
+
+std::optional<Vault> Vault::create(const QString &path, const QString &passcode, const ScryptParams &params,
+                                   const QJsonObject &data)
+{
+    auto v = make(path, passcode, params, data);
+    if (!v || !v->save())
         return std::nullopt;
     return v;
 }
@@ -134,6 +127,7 @@ std::optional<Vault> Vault::derive(const QString &path, const QString &passcode)
     v.m_params = h->params;
     v.m_salt = h->salt;
     v.m_sealed = h->sealed;
+    v.m_file = h->file;
     v.m_key = scrypt(passcode.toUtf8(), v.m_salt, v.m_params);
     if (v.m_key.isEmpty())
         return std::nullopt;
@@ -146,76 +140,51 @@ bool Vault::unseal()
     if (!plain)
         return false;
     data = QJsonDocument::fromJson(*plain).object();
-    plain->fill(0);
+    m_plain = *std::move(plain);
     return true;
 }
 
 bool Vault::readable(const QString &path) { return readHeader(path).has_value(); }
 
-bool Vault::save() const
+bool Vault::unchanged() const
 {
-    QByteArray plain = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    const QByteArray sealed = aesGcmSeal(m_key, kAad, plain);
+    QFile f(m_path);
+    return f.open(QIODevice::ReadOnly) && f.readAll() == m_file;
+}
+
+Result Vault::save(const std::shared_ptr<Owner> &owner)
+{
+    QByteArray plain = keepJson(data, m_plain);
+    QJsonObject o = QJsonDocument::fromJson(m_file).object();
+    if (m_file.isEmpty())
+        o = {{QStringLiteral("v"), 1},
+             {QStringLiteral("kdf"), QJsonObject{{QStringLiteral("alg"), QStringLiteral("scrypt")},
+                                                 {QStringLiteral("n"), double(m_params.n)},
+                                                 {QStringLiteral("r"), int(m_params.r)},
+                                                 {QStringLiteral("p"), int(m_params.p)},
+                                                 {QStringLiteral("salt"), QString::fromLatin1(m_salt.toBase64())}}}};
+    o.insert(QStringLiteral("data"), QString::fromLatin1(aesGcmSeal(m_key, kAad, plain).toBase64()));
+    const QByteArray file = keepJson(o, m_file);
+    Write how;
+    how.owner = owner;
+    how.fresh = m_file.isEmpty();
+    how.expected = how.fresh ? nullptr : &m_file;
+    const Result result = writeFile(m_path, file, how);
+    if (result) {
+        m_file = file;
+        m_plain.swap(plain);
+    }
     plain.fill(0);
-    const QJsonObject o{
-        {QStringLiteral("v"), 1},
-        {QStringLiteral("kdf"), QJsonObject{{QStringLiteral("alg"), QStringLiteral("scrypt")},
-                                            {QStringLiteral("n"), double(m_params.n)},
-                                            {QStringLiteral("r"), int(m_params.r)},
-                                            {QStringLiteral("p"), int(m_params.p)},
-                                            {QStringLiteral("salt"), QString::fromLatin1(m_salt.toBase64())}}},
-        {QStringLiteral("data"), QString::fromLatin1(sealed.toBase64())}};
-    return writeFileAtomic(m_path, QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return result;
 }
 
 void Vault::clearKey()
 {
     m_key.fill(0);
     m_key.clear();
+    m_plain.fill(0);
+    m_plain.clear();
     data = {};
-}
-
-bool writeFileAtomic(const QString &path, const QByteArray &bytes)
-{
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly))
-        return false;
-    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    if (f.write(bytes) != bytes.size() || !f.commit())
-        return false;
-    syncFolderOf(path);
-    return true;
-}
-
-bool ownFolder(const QString &folder)
-{
-    // A lock the kernel drops with the process. QLockFile also believes the process ID in the file, and
-    // in a sandbox the next start can have the same one: after a crash the app would call itself running.
-    for (;;) {
-        const int fd = ::open(QFile::encodeName(folder + QStringLiteral("/kyauth.lock")).constData(),
-                              O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        struct stat s;
-        if (fd < 0)
-            return false;
-        if ((::flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) || ::fstat(fd, &s) != 0) {
-            ::close(fd);
-            return false;
-        }
-        if (s.st_nlink > 0)
-            return true; // stays open until the process ends
-        ::close(fd); // an older version removed the file as it quit
-    }
-}
-
-bool removeFile(const QString &path)
-{
-    const QString target = QFileInfo(path).canonicalFilePath(); // "" when missing
-    if (!target.isEmpty() && QFile::remove(target))
-        syncFolderOf(target);
-    QFile::remove(path);
-    syncFolderOf(path);
-    const QFileInfo left(path);
-    return !left.exists() && !left.isSymLink();
 }
 
 } // namespace ky

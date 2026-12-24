@@ -1,6 +1,7 @@
 #pragma once
 
 #include "crypto.h"
+#include "disk.h"
 
 #include <QJsonObject>
 #include <QString>
@@ -19,7 +20,10 @@ constexpr int kWipeAfterFailures = 5;
 // All secrets in one scrypt + AES-256-GCM sealed JSON file.
 class Vault {
 public:
-    // The first save already holds `data`, so a crash cannot leave a half-made vault.
+    // Slow: derives the key of a new vault. Nothing is written until save(), which then never replaces a file.
+    static std::optional<Vault> make(const QString &path, const QString &passcode, const ScryptParams &params,
+                                     const QJsonObject &data);
+    // make() then save(). The first save already holds `data`, so a crash cannot leave a half-made vault.
     static std::optional<Vault> create(const QString &path, const QString &passcode,
                                        const ScryptParams &params = {}, const QJsonObject &data = {});
     // derive() then unseal(), for callers that do not count attempts.
@@ -33,7 +37,11 @@ public:
     static bool readable(const QString &path);
 
     QJsonObject data;
-    bool save() const;
+    // Refused when the file is not the one that was opened or saved last. Everything in it that `data` leaves
+    // as it was keeps its bytes.
+    Result save(const std::shared_ptr<Owner> &owner = {});
+    // The file still holds what was read or saved last.
+    bool unchanged() const;
     void clearKey();
 
 private:
@@ -41,15 +49,9 @@ private:
     QByteArray m_salt;
     QByteArray m_key;
     QByteArray m_sealed; // set by derive() until unseal()
+    QByteArray m_file;   // the file's bytes; empty until a new vault is saved
+    QByteArray m_plain;  // what was sealed in them
     ScryptParams m_params;
 };
-
-// Writes atomically with owner-only permissions. True once the new file is in place, on the disk.
-bool writeFileAtomic(const QString &path, const QByteArray &bytes);
-// Makes this process the owner of `folder` for as long as it runs, before anything in it is read: two
-// would each write their own copy of the vault. False when another one owns it.
-bool ownFolder(const QString &folder);
-// Removes a file, behind a link too, and puts that on the disk. True when nothing is left at `path`.
-bool removeFile(const QString &path);
 
 } // namespace ky

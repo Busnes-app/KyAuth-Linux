@@ -5,27 +5,8 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
-#include <sys/stat.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
 using namespace ky;
-
-// The linker takes this one for the core's calls too: counts folders, and can fail for them.
-static int g_foldersSynced = 0;
-static bool g_folderSyncFails = false;
-extern "C" int fsync(int fd)
-{
-    struct stat s;
-    if (::fstat(fd, &s) == 0 && S_ISDIR(s.st_mode)) {
-        ++g_foldersSynced;
-        if (g_folderSyncFails) {
-            errno = EIO;
-            return -1;
-        }
-    }
-    return int(::syscall(SYS_fsync, fd));
-}
 
 class TestVault : public QObject {
     Q_OBJECT
@@ -90,7 +71,7 @@ private slots:
             QJsonObject k = kdf;
             k.insert(QLatin1String(bad.first), bad.second);
             o.insert(QStringLiteral("kdf"), k);
-            QVERIFY(writeFileAtomic(path, QJsonDocument(o).toJson()));
+            QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
             QVERIFY(!Vault::readable(path)); // refused before any passcode is counted
             QVERIFY(!Vault::open(path, QStringLiteral("402917")));
         }
@@ -98,10 +79,10 @@ private slots:
         k.insert(QStringLiteral("n"), double(1u << 16));
         k.insert(QStringLiteral("r"), 1);
         o.insert(QStringLiteral("kdf"), k);
-        QVERIFY(writeFileAtomic(path, QJsonDocument(o).toJson()));
+        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
         QVERIFY(!Vault::readable(path));
         o.insert(QStringLiteral("kdf"), kdf);
-        QVERIFY(writeFileAtomic(path, QJsonDocument(o).toJson()));
+        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
         QVERIFY(Vault::open(path, QStringLiteral("402917"))); // the untouched header still opens
     }
 
@@ -118,9 +99,9 @@ private slots:
         f.close();
         QVERIFY(Vault::readable(path));
         o.insert(QStringLiteral("v"), 2);
-        QVERIFY(writeFileAtomic(path, QJsonDocument(o).toJson()));
+        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
         QVERIFY(!Vault::readable(path));
-        QVERIFY(writeFileAtomic(path, "{\"v\":1"));
+        QVERIFY(writeFile(path, "{\"v\":1"));
         QVERIFY(!Vault::readable(path));
     }
 
@@ -150,47 +131,6 @@ private slots:
         auto v = Vault::open(path, QStringLiteral("402917"));
         QVERIFY(v);
         QCOMPARE(v->data.value(QStringLiteral("deviceIdentifier")).toString(), QStringLiteral("d"));
-    }
-
-    // The folder goes to the disk with every write and removal. If only that fails, the new file is there
-    // all the same, so "not saved" would be wrong.
-    void changesReachTheFolder()
-    {
-        QTemporaryDir dir;
-        const QString path = dir.filePath(QStringLiteral("f"));
-        g_foldersSynced = 0;
-        QVERIFY(writeFileAtomic(path, "1"));
-        QCOMPARE(g_foldersSynced, 1);
-        g_folderSyncFails = true;
-        const bool saved = writeFileAtomic(path, "2");
-        g_folderSyncFails = false;
-        QFile f(path);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        QCOMPARE(f.readAll(), QByteArray("2"));
-        QVERIFY(saved);
-        g_foldersSynced = 0;
-        QVERIFY(removeFile(path));
-        QVERIFY(g_foldersSynced > 0);
-        QVERIFY(!QFile::exists(path));
-        QVERIFY(removeFile(path)); // nothing there is fine
-    }
-
-    void removesWhatALinkPointsTo()
-    {
-        QTemporaryDir dir;
-        const QString real = dir.filePath(QStringLiteral("real")), link = dir.filePath(QStringLiteral("link"));
-        QVERIFY(writeFileAtomic(real, "secret") && QFile::link(real, link));
-        QVERIFY(removeFile(link));
-        QVERIFY(!QFile::exists(real));
-        QVERIFY(QDir().mkpath(real) && !removeFile(real)); // a folder: still there, and it says so
-    }
-
-    void oneOwnerPerFolder()
-    {
-        QTemporaryDir dir;
-        QVERIFY(ownFolder(dir.path()));
-        QVERIFY(!ownFolder(dir.path()));
-        QVERIFY(!ownFolder(dir.filePath(QStringLiteral("missing"))));
     }
 };
 

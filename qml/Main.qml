@@ -59,7 +59,8 @@ ApplicationWindow {
 
     Loader {
         anchors.fill: parent
-        sourceComponent: controller.state === "setup" ? setupPage
+        sourceComponent: controller.state === "blocked" ? blockedPage
+                       : controller.state === "setup" ? setupPage
                        : controller.state === "locked" ? lockPage : mainPage
     }
 
@@ -584,7 +585,7 @@ ApplicationWindow {
         }
         Timer {
             id: noticeTimer // restarted for every new notice
-            interval: 8000
+            interval: Math.max(8000, controller.notice.length * 80) // time to read it
             onTriggered: controller.clearNotice()
         }
     }
@@ -616,6 +617,18 @@ ApplicationWindow {
     }
 
     // ---- Setup and lock -----------------------------------------------------------------------
+
+    Component {
+        id: blockedPage
+        Scrolling {
+            fill: true
+            Brand { Layout.topMargin: 24; Layout.bottomMargin: 8 }
+            Title { text: qsTr("%1 cannot open").arg(controller.brandName); font.pixelSize: 26 }
+            Body { objectName: "blocked"; text: controller.blocked; color: win.ink }
+            Item { Layout.fillHeight: true }
+            LegalFooter {}
+        }
+    }
 
     Component {
         id: setupPage
@@ -923,6 +936,17 @@ ApplicationWindow {
                     }
 
                     Status {
+                        objectName: "readOnly"
+                        visible: controller.readOnly
+                        kind: "warning"
+                        word: qsTr("Codes only: nothing can be changed")
+                    }
+                    Body {
+                        visible: controller.readOnly
+                        text: qsTr("A newer version of %1 wrote this vault. Install the newest %1 to change it.").arg(controller.brandName)
+                    }
+
+                    Status {
                         objectName: "unreadableAccounts"
                         visible: controller.unreadableAccounts > 0
                         kind: "warning"
@@ -936,7 +960,7 @@ ApplicationWindow {
                     }
 
                     Card {
-                        visible: controller.accounts.length === 0 && controller.unreadableAccounts === 0
+                        visible: controller.accounts.length === 0 && controller.unreadableAccounts === 0 && !controller.readOnly
                         Title { text: qsTr("No accounts yet"); font.pixelSize: 18 }
                         Body { text: qsTr("Tap + to add your first account.") }
                     }
@@ -1066,14 +1090,32 @@ ApplicationWindow {
                             filled: true
                             onClicked: win.page = "connect"
                         }
+                        Status {
+                            visible: controller.unpairOpen
+                            kind: "warning"
+                            word: qsTr("Unpairing not confirmed")
+                        }
+                        Body {
+                            visible: controller.unpairOpen
+                            text: qsTr("%1 did not confirm that it removed this phone. Try again, or look in your account there.").arg(controller.pairing.server || "")
+                        }
                         Pill {
                             visible: controller.pairing.server !== undefined
                             objectName: "unpairButton"
-                            text: qsTr("Unpair")
+                            text: controller.unpairOpen ? qsTr("Try again") : qsTr("Unpair")
                             danger: true
                             enabled: !controller.busy
                             onClicked: confirmation.ask(qsTr("Unpair this phone? Sign-in requests stop arriving here, and the server is asked to remove it."),
                                                    qsTr("Unpair"), function () { controller.unpair() })
+                        }
+                        Pill {
+                            objectName: "forgetButton"
+                            visible: controller.unpairOpen
+                            text: qsTr("Remove from this phone only")
+                            danger: true
+                            enabled: !controller.busy
+                            onClicked: confirmation.ask(qsTr("Remove from this phone only? If your account still needs this phone, you can't sign in with it any more. Make sure you have another way in."),
+                                                   qsTr("Remove"), function () { controller.forgetPairing() })
                         }
                         RowLayout {
                             spacing: 10

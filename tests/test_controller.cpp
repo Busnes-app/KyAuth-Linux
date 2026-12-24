@@ -493,7 +493,7 @@ private slots:
         const QString vault = dir.filePath(QStringLiteral("vault.json"));
         c.eraseUnreadable(); // readable: refused
         QVERIFY(QFile::exists(vault));
-        QVERIFY(writeFileAtomic(vault, "{\"v\":2}")); // written by a newer KyAuth
+        QVERIFY(writeFile(vault, "{\"v\":2}")); // written by a newer KyAuth
         c.unlock(pass);
         QTRY_VERIFY(!c.busy());
         QVERIFY(c.vaultUnreadable());
@@ -520,9 +520,9 @@ private slots:
         c.lock();
         c.m_failures = kWipeAfterFailures - 1;
         const QString vault = dir.filePath(QStringLiteral("vault.json"));
-        if (stuck) // read already, and now something QFile::remove cannot delete
-            connect(&c, &Controller::busyChanged, this, [&c, vault] {
-                if (!c.busy() && QFile::remove(vault))
+        if (stuck) // checked already, and now something that cannot be deleted
+            connect(&c, &Controller::pairingChanged, this, [&c, vault] {
+                if (c.m_failures == kWipeAfterFailures && QFile::remove(vault))
                     QDir().mkpath(vault);
             });
         c.unlock(QStringLiteral("999999x"));
@@ -553,11 +553,172 @@ private slots:
         c.unlock(pass);
         QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
 
+        // It appears after the first look, while the new key is being made, with a count of its own.
+        QTemporaryDir late;
+        const QString there = late.filePath(QStringLiteral("vault.json"));
+        QVERIFY(writeFile(late.filePath(QStringLiteral("state.json")), "{\"failures\":3}"));
+        FakeController d(late.path(), fast);
+        d.createPasscode(QStringLiteral("another one"), QStringLiteral("another one"));
+        QVERIFY(d.busy());
+        QVERIFY(!QFile::exists(there) && QFile::copy(vault, there));
+        QTRY_VERIFY(!d.busy());
+        QCOMPARE(bytes(there), bytes(vault));
+        QCOMPARE(d.state(), QStringLiteral("locked"));
+        QVERIFY2(d.notice().contains(QStringLiteral("already a vault")), qPrintable(d.notice()));
+        QCOMPARE(QJsonDocument::fromJson(bytes(late.filePath(QStringLiteral("state.json")))).object().value(QStringLiteral("failures")).toInt(), 3);
+
         QVERIFY(QFile::link(QStringLiteral("/nowhere/vault.json"), other.filePath(QStringLiteral("vault.json"))));
         FakeController away(other.path(), fast);
         QCOMPARE(away.state(), QStringLiteral("locked"));
         away.unlock(pass);
         QVERIFY(away.vaultUnreadable());
+        // Its storage comes back while the erase is on offer: there is a vault to unlock again.
+        QVERIFY(QFile::remove(other.filePath(QStringLiteral("vault.json"))) && QFile::link(vault, other.filePath(QStringLiteral("vault.json"))));
+        away.eraseUnreadable();
+        QVERIFY2(away.notice().contains(QStringLiteral("nothing was erased")), qPrintable(away.notice()));
+        QVERIFY(QFile::exists(vault));
+    }
+
+    // A released copy that was already open does not know this one's lock. Whatever it wrote stays, and its
+    // count of wrong passcodes counts.
+    void anotherCopysChangesStay()
+    {
+        QTemporaryDir dir;
+        const QString vault = dir.filePath(QStringLiteral("vault.json")), state = dir.filePath(QStringLiteral("state.json"));
+        FakeController c(dir.path(), fast);
+        setUp(c);
+        pair(c);
+        auto other = Vault::open(vault, pass);
+        other->data.insert(QStringLiteral("totp"), QJsonArray{parseOtpauth(QStringLiteral("otpauth://totp/Theirs?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))->toJson()});
+        QVERIFY(other->save());
+        const QByteArray theirs = bytes(vault);
+        QVERIFY(!c.addAccount(QStringLiteral("otpauth://totp/Mine?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
+        QVERIFY2(c.notice().contains(QStringLiteral("Another copy")), qPrintable(c.notice()));
+        c.unpair();
+        c.requests.last().done(204, {});
+        QCOMPARE(bytes(vault), theirs);
+        c.lock();
+        c.unlock(pass); // what the text says to do
+        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
+        QCOMPARE(c.accounts().size(), 1);
+        QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Mine?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
+
+        c.lock();
+        QVERIFY(writeFile(state, "{\"failures\":3,\"later\":[1.50]}"));
+        c.unlock(QStringLiteral("999999x"));
+        QTRY_VERIFY(!c.busy());
+        QCOMPARE(c.attemptsLeft(), 1);
+        QVERIFY(bytes(state).contains("\"later\":[1.50]")); // and what this version does not know stays
+    }
+
+    // A vault with parts this version does not know shows its codes and is not changed in any way.
+    void aNewerVaultIsReadOnly_data()
+    {
+        QTest::addColumn<QString>("part");
+        QTest::addColumn<QJsonValue>("value");
+        QTest::addColumn<bool>("codes");
+        const QJsonObject strange{{QStringLiteral("x"), 1}};
+        QTest::newRow("accounts by name") << QStringLiteral("totp") << QJsonValue(strange) << false;
+        QTest::newRow("no accounts") << QStringLiteral("totp") << QJsonValue(QJsonValue::Undefined) << false;
+        QTest::newRow("push key") << QStringLiteral("pushKey") << QJsonValue(QStringLiteral("x")) << true;
+        QTest::newRow("push secret") << QStringLiteral("pushAuth") << QJsonValue(strange) << true;
+        QTest::newRow("device") << QStringLiteral("deviceIdentifier") << QJsonValue(7) << true;
+        QTest::newRow("pairings") << QStringLiteral("pairing") << QJsonValue(QJsonArray{strange}) << true;
+        QTest::newRow("pairing") << QStringLiteral("pairing") << QJsonValue(strange) << true;
+    }
+    void aNewerVaultIsReadOnly()
+    {
+        QFETCH(QString, part);
+        QFETCH(QJsonValue, value);
+        QFETCH(bool, codes);
+        ConnectPage p(*this);
+        QVERIFY(p.c.addAccount(QStringLiteral("otpauth://totp/Bank?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
+        pair(p.c);
+        QVERIFY(!p.c.readOnly());
+        if (value.isUndefined())
+            p.c.m_vault->data.remove(part);
+        else
+            p.c.m_vault->data.insert(part, value);
+        QVERIFY(p.c.m_vault->save());
+        const QByteArray before = bytes(p.dir.filePath(QStringLiteral("vault.json")));
+        p.c.lock();
+        p.c.unlock(pass);
+        QTRY_COMPARE(p.c.state(), QStringLiteral("unlocked"));
+        QVERIFY(p.c.readOnly());
+        QCOMPARE(p.c.accounts().size(), codes ? 1 : 0);
+        QTRY_VERIFY(item(p.window, "readOnly"));
+        if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR")) {
+            QTest::qWait(100);
+            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/read-only.png"));
+        }
+        const auto refused = [&p] {
+            const bool said = p.c.notice().contains(QStringLiteral("A newer version"));
+            p.c.clearNotice();
+            return said && p.c.requests.isEmpty(); // and no server hears of a change that cannot be kept
+        };
+        QVERIFY(!p.c.addAccount(QStringLiteral("otpauth://totp/Mail?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
+        QVERIFY(refused());
+        if (codes) {
+            p.c.removeAccount(p.c.accounts().at(0).toMap().value(QStringLiteral("id")).toString());
+            QVERIFY(refused());
+        }
+        p.c.pair(pairingCode(server));
+        QVERIFY(refused());
+        p.c.unpair();
+        QVERIFY(refused());
+        p.c.ubuntuPushToken(QStringLiteral("https://push.example.net/up2"));
+        QVERIFY(p.c.requests.isEmpty());
+        QCOMPARE(bytes(p.dir.filePath(QStringLiteral("vault.json"))), before);
+    }
+
+    // Removing one account removes that one. Its ID may be there twice, also in an entry that cannot be read.
+    void removingOneAccountKeepsTheOthers()
+    {
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        setUp(c);
+        const auto entry = [](const char *title, const char *secret) {
+            QJsonObject o = parseOtpauth(QStringLiteral("otpauth://totp/%1?secret=%2").arg(QLatin1String(title), QLatin1String(secret)))->toJson();
+            o.insert(QStringLiteral("id"), QStringLiteral("same"));
+            return o;
+        };
+        const QJsonObject first = entry("First", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), second = entry("Second", "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"),
+                          strange{{QStringLiteral("id"), QStringLiteral("same")}, {QStringLiteral("kind"), QStringLiteral("hotp")}};
+        c.m_vault->data.insert(QStringLiteral("totp"), QJsonArray{strange, first, second});
+        QVERIFY(c.m_vault->save());
+        QCOMPARE(c.accounts().size(), 2);
+        QVERIFY(c.accounts().at(0).toMap().value(QStringLiteral("id")) != c.accounts().at(1).toMap().value(QStringLiteral("id")));
+        c.removeAccount(c.accounts().at(1).toMap().value(QStringLiteral("id")).toString());
+        QCOMPARE(Vault::open(dir.filePath(QStringLiteral("vault.json")), pass)->data.value(QStringLiteral("totp")).toArray(), (QJsonArray{strange, first}));
+    }
+
+    // The page a copy shows that could not lock its folder. It reads nothing and answers nothing.
+    void aBlockedCopySaysWhy()
+    {
+        QTemporaryDir dir;
+        const auto first = Owner::of(dir.path());
+        FakeController c(dir.path(), fast, Owner::of(dir.path()));
+        Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+        engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+        engine.setInitialProperties({{QStringLiteral("width"), 360}, {QStringLiteral("height"), 720}});
+        engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        QVERIFY(window);
+        QTRY_VERIFY(item(window, "blocked"));
+        QVERIFY(item(window, "blocked")->property("text").toString().contains(QStringLiteral("already open")));
+        QTest::qWait(100);
+        if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR"))
+            window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/blocked.png"));
+        c.createPasscode(pass, pass);
+        c.unlock(pass);
+        c.eraseUnreadable();
+        QVERIFY(!c.busy());
+        QCOMPARE(c.state(), QStringLiteral("blocked"));
+        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("state.json"))));
+        FakeController none(dir.filePath(QStringLiteral("x")), fast, Owner::of(dir.filePath(QStringLiteral("nowhere"))));
+        QVERIFY2(none.blocked().contains(QStringLiteral("could not lock")), qPrintable(none.blocked()));
     }
 
     // The passcode opens the file, but there is no vault inside: saving would write over what is there.
@@ -586,7 +747,7 @@ private slots:
         setUp(c);
         pair(c);
         QVERIFY(QDir().rename(path, home.filePath(QStringLiteral("moved"))) && QDir().mkpath(path));
-        QVERIFY(writeFileAtomic(vault, "the other copy's"));
+        QVERIFY(writeFile(vault, "the other copy's"));
         QVERIFY(!c.addAccount(QStringLiteral("otpauth://totp/Bank:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
         QVERIFY2(c.notice().contains(QStringLiteral("was replaced")), qPrintable(c.notice()));
         QCOMPARE(c.accounts().size(), 0);
@@ -595,12 +756,14 @@ private slots:
         c.requests.last().done(204, {});
         QVERIFY(!c.pairing().isEmpty());
         QVERIFY2(c.notice().contains(QStringLiteral("still holds the pairing")), qPrintable(c.notice()));
+        QVERIFY2(c.notice().contains(QStringLiteral("was replaced")), qPrintable(c.notice()));
         c.pair(pairingCode(server));
         const QByteArray body = "{\"success\":true,\"deviceId\":\"d2\",\"device\":{\"userId\":\"u1\"}}";
         c.requests.last().done(200, body, pairingReplyProof(pairingKey(pairingToken), server, c.requests.last().raw, body));
         QVERIFY2(c.notice().contains(QStringLiteral("paired this phone, but")), qPrintable(c.notice()));
         QVERIFY(!c.saveState());
-        QVERIFY(!c.wipe());
+        QVERIFY(!c.wipe(QStringLiteral("Erased."), "info"));
+        QVERIFY2(c.notice().contains(QStringLiteral("Could not erase")), qPrintable(c.notice()));
         QCOMPARE(QDir(path).entryList(QDir::Files), QStringList{QStringLiteral("vault.json")});
         QCOMPARE(bytes(vault), QByteArray("the other copy's"));
     }
@@ -694,7 +857,7 @@ private slots:
     void newVaultStartsWithEveryAttempt()
     {
         QTemporaryDir dir;
-        QVERIFY(writeFileAtomic(dir.filePath(QStringLiteral("state.json")),
+        QVERIFY(writeFile(dir.filePath(QStringLiteral("state.json")),
                                 QJsonDocument(QJsonObject{{QStringLiteral("failures"), 4},
                                                           {QStringLiteral("lastFailureMs"),
                                                            double(QDateTime::currentMSecsSinceEpoch())}}).toJson()));
@@ -794,6 +957,7 @@ private slots:
         QCOMPARE(c.pairing().value(QStringLiteral("username")).toString(), QStringLiteral("alice"));
         QCOMPARE(c.m_latestToken, QStringLiteral("https://push.example.net/old"));
         QCOMPARE(c.m_upToken, QStringLiteral("5f0c7e0e-3d2f-4c39-9a57-0d8f5b2f6f11"));
+        QVERIFY(!c.readOnly());
         QVERIFY(c.requests.isEmpty()); // the server already has this push registration
         QCOMPARE(read(dir.filePath(QStringLiteral("vault.json"))), vault);
 
@@ -1566,9 +1730,11 @@ private slots:
         QTest::addColumn<QString>("says");
         QTest::newRow("removed") << 204 << QByteArray() << false << QStringLiteral("removed this phone");
         QTest::newRow("needed to sign in") << 409 << QByteArray("{\"error\":\"required_factor\"}") << true << QStringLiteral("Still paired");
-        QTest::newRow("another refusal") << 409 << QByteArray("{\"error\":\"x\"}") << false << QStringLiteral("may still list this phone");
-        QTest::newRow("older server") << 404 << QByteArray() << false << QStringLiteral("may still list this phone");
-        QTest::newRow("no answer") << 0 << QByteArray() << false << QStringLiteral("may still list this phone");
+        QTest::newRow("another refusal") << 409 << QByteArray("{\"error\":\"x\"}") << true << QStringLiteral("did not remove this phone (409)");
+        QTest::newRow("older server") << 404 << QByteArray() << true << QStringLiteral("did not remove this phone (404)");
+        QTest::newRow("key not known") << 401 << QByteArray() << true << QStringLiteral("did not remove this phone (401)");
+        QTest::newRow("server fault") << 502 << QByteArray() << true << QStringLiteral("may or may not have removed");
+        QTest::newRow("no answer") << 0 << QByteArray() << true << QStringLiteral("may or may not have removed");
     }
     void unpairAsksTheServerFirst()
     {
@@ -1600,12 +1766,57 @@ private slots:
         QCOMPARE(!c.challenge().isEmpty(), paired);
         const auto stored = Vault::open(dir.filePath(QStringLiteral("vault.json")), pass);
         QCOMPARE(stored->data.contains(QStringLiteral("pairing")), paired);
+        const bool open = paired && !says.startsWith(QLatin1String("Still paired"));
+        QCOMPARE(c.unpairOpen(), open);
+        c.forgetPairing(); // refused unless the server left it open
+        QCOMPARE(c.pairing().isEmpty(), !paired || open);
+        if (open)
+            QVERIFY2(c.notice().contains(QStringLiteral("this phone only")) && c.notice().contains(server), qPrintable(c.notice()));
         if (!paired) { // a late push of the old pairing shows and answers nothing
             c.receivePush(challengePush(c, "c2"));
             QCOMPARE(c.notified, 0);
             c.approve(QStringLiteral("c2"), QStringLiteral("42"));
             QCOMPARE(c.requests.size(), 1);
         }
+    }
+
+    // The real QML. Without the server's yes the pairing stays, and leaving it for this phone only is a choice
+    // of its own, with what it can cost.
+    void unpairingWithoutAYesIsAChoice()
+    {
+        ConnectPage p(*this);
+        pair(p.c);
+        emit p.c.pairingChanged();
+        QTRY_COMPARE(p.window->property("page").toString(), QStringLiteral("settings"));
+        QTRY_VERIFY(item(p.window, "unpairButton"));
+        QVERIFY(!item(p.window, "forgetButton"));
+        const auto press = [&p](const char *name) { return QMetaObject::invokeMethod(item(p.window, name), "clicked"); };
+        QVERIFY(press("unpairButton"));
+        QTRY_VERIFY(item(p.window, "confirmVerb"));
+        QVERIFY(p.confirm());
+        QTRY_COMPARE(p.c.requests.size(), 1);
+        p.c.requests.at(0).done(503, {});
+        QTRY_VERIFY(item(p.window, "forgetButton"));
+        QCOMPARE(item(p.window, "unpairButton")->property("text").toString(), QStringLiteral("Try again"));
+        QTRY_VERIFY(!item(p.window, "confirmVerb"));
+        QTest::qWait(100);
+        if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR"))
+            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/unpair-open.png"));
+        p.c.lock(); // to look in the account, say
+        p.c.unlock(pass);
+        QTRY_COMPARE(p.c.state(), QStringLiteral("unlocked"));
+        p.window->setProperty("page", QStringLiteral("settings"));
+        QTRY_VERIFY(item(p.window, "forgetButton"));
+        QVERIFY(press("forgetButton"));
+        QTRY_VERIFY(item(p.window, "confirmVerb"));
+        QVERIFY2(p.question().contains(QStringLiteral("you can't sign in with it any more")), qPrintable(p.question()));
+        QTest::qWait(100);
+        if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR"))
+            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/forget.png"));
+        QVERIFY(!p.c.pairing().isEmpty());
+        QVERIFY(p.confirm());
+        QVERIFY(p.c.pairing().isEmpty());
+        QCOMPARE(p.c.requests.size(), 1);
     }
 
     // Locked before the server answered: the pairing is sealed, so it is still there and can be ended again.

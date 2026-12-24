@@ -47,11 +47,12 @@ unchanged (`pinCode` + `userId`, no header). Golden vector: `tests/test_protocol
 
 "Unpair" sends `POST /api/notifications/native/devices/{deviceId}/revoke` with `issuedAt` (ms) and
 `signature`: the device key over `kyidentity-device-revoke-v1|<origin>|<deviceId>|<issuedAt>` (hybrid keys
-under the label `kyidentity/1/device-revoke`). The phone forgets the pairing after the answer:
+under the label `kyidentity/1/device-revoke`). The phone keeps the pairing until the server says yes:
 
 - 2xx: the server removed the phone. It says so again when the request is repeated.
 - 409 with `"error":"required_factor"`: the account needs this phone to sign in, so it stays paired.
-- Anything else, or no answer: unpaired on the phone only, and the notice says to remove it on the server.
+- Anything else, or no answer: still paired, because the account may need this phone. The app offers to try again,
+  or to remove the pairing from this phone only, with a warning. Requests keep arriving until then.
 
 ## Delivery
 

@@ -9,10 +9,12 @@
 #include <QDirIterator>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <fcntl.h>
+#include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -45,11 +47,13 @@ QProcessEnvironment cleanHome(const QString &home)
 // The built app in `home`, ended with this object.
 class App : public QProcess {
 public:
-    explicit App(const QString &home)
+    QByteArray said;
+    explicit App(const QString &home, const QString &program = QStringLiteral(KYAUTH_APP))
     {
         setProcessEnvironment(cleanHome(home));
-        setProcessChannelMode(QProcess::ForwardedChannels);
-        start(QStringLiteral(KYAUTH_APP), QStringList());
+        setProcessChannelMode(QProcess::MergedChannels);
+        connect(this, &QProcess::readyRead, this, [this] { said += readAll(); });
+        start(program, QStringList());
     }
     ~App() override
     {
@@ -57,6 +61,8 @@ public:
         if (!waitForFinished(5000))
             kill();
         waitForFinished();
+        if (!said.isEmpty())
+            qInfo("%s", said.trimmed().constData());
     }
 };
 
@@ -167,7 +173,7 @@ private slots:
         QCOMPARE(app.state(), QProcess::Running);
 
         const QString mine = data + QStringLiteral(KY_DATA_DIR);
-        QVERIFY(!ky::ownFolder(mine)); // it runs from here
+        QCOMPARE(ky::Owner::of(mine)->state(), ky::Owner::Running); // it runs from here
 #if KY_BRAND_KROTRI
         // An installed KyAuth could start now, and finds everything as it left it.
         QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(kyauthId).value());
@@ -175,7 +181,7 @@ private slots:
         QCOMPARE(contents(oldConfig), configBefore);
         QVERIFY(!QFile::exists(mine + QStringLiteral("/vault.json")));
         QVERIFY(!QFile::exists(home.filePath(QStringLiteral(".cache/kyauth"))));
-        QVERIFY(ky::ownFolder(old));
+        QCOMPARE(ky::Owner::of(old)->state(), ky::Owner::Held);
 #else
         QCOMPARE(QDir(data).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{QStringLiteral("kyauth")});
         QCOMPARE(contents(old).value(QStringLiteral("vault.json")), dataBefore.value(QStringLiteral("vault.json")));
@@ -183,7 +189,8 @@ private slots:
 #endif
     }
 
-    // A second copy of the same app ends before it reads anything, however long the first has been open.
+    // A second copy of the same app only says that the first is open, and reads nothing, however long the first
+    // has been open.
     void secondCopyReadsNothing()
     {
         QTemporaryDir home;
@@ -200,9 +207,89 @@ private slots:
         const struct timespec old[2] = {{1, 0}, {1, 0}};
         QVERIFY(::utimensat(AT_FDCWD, QFile::encodeName(folder + QStringLiteral("/kyauth.lock")).constData(), old, 0) == 0);
         App second(home.path());
-        QVERIFY(second.waitForFinished(15000));
-        QCOMPARE(second.exitCode(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(second.said.contains("is already running"), 15000);
+        for (int i = 0; i < 20; ++i, QTest::qWait(100))
+            for (const char *name : {"/vault.json", "/state.json"}) {
+                // Fails while nobody has the pipe open or waits in opening it.
+                const int fd = ::open(QFile::encodeName(folder + QLatin1String(name)).constData(), O_WRONLY | O_NONBLOCK);
+                QVERIFY2(fd < 0 && errno == ENXIO, name);
+            }
+        QCOMPARE(second.state(), QProcess::Running); // its window says why
         QCOMPARE(first.state(), QProcess::Running);
+        QVERIFY(onTheBus());
+    }
+
+    // KyAuth as people have it installed, and this one, in one folder. CMake's KYAUTH_RELEASED_APP names a
+    // program built from a release tag; see AGENTS.md.
+    void besideAReleasedCopy()
+    {
+        const QString released = QStringLiteral(KYAUTH_RELEASED_APP);
+        if (released.isEmpty() || KY_BRAND_KROTRI)
+            QSKIP("needs a released KyAuth program and a KyAuth build");
+        QVERIFY(QFile::exists(released));
+        const auto running = [](const char *said) { return QByteArray(said).contains("already running"); };
+        const auto home = [this](QTemporaryDir &dir) { return putOldVault(dir.filePath(myFolder)); };
+        const auto lock = [](QTemporaryDir &dir) { return dir.filePath(myFolder + QStringLiteral("/kyauth.lock")); };
+        const auto age = [&](QTemporaryDir &dir) { // over 30 seconds: stale, for a released copy
+            const struct timespec old[2] = {{1, 0}, {1, 0}};
+            return ::utimensat(AT_FDCWD, QFile::encodeName(lock(dir)).constData(), old, 0) == 0;
+        };
+        const auto refused = [&](App &second) { return QTest::qWaitFor([&] { return running(second.said.constData()); }, 15000); };
+        const auto opens = [&](App &app, QTemporaryDir &dir) {
+            return QTest::qWaitFor([&] {
+                qint64 pid = 0;
+                QString host, name;
+                return QLockFile(lock(dir)).getLockInfo(&pid, &host, &name) && pid == app.processId();
+            }, 15000) && !app.waitForFinished(1500) && !running(app.said.constData());
+        };
+        for (const bool aged : {false, true}) {
+            QTemporaryDir dir;
+            QVERIFY(home(dir));
+            { // The released one is open: this one keeps out, and starts once the other has quit.
+                App old(dir.path(), released);
+                QVERIFY(opens(old, dir));
+                QVERIFY(!aged || age(dir));
+                App now(dir.path());
+                QVERIFY(refused(now));
+                QCOMPARE(old.state(), QProcess::Running);
+                QVERIFY(QFile::exists(lock(dir)));
+            }
+            { // This one is open: the released one ends, and takes or deletes nothing.
+                App now(dir.path());
+                QVERIFY(opens(now, dir));
+                QVERIFY(!aged || age(dir));
+                App old(dir.path(), released);
+                QVERIFY(old.waitForFinished(15000));
+                QCOMPARE(old.exitCode(), 1);
+                QVERIFY(running(old.said.constData()));
+                QVERIFY(QFile::exists(lock(dir)));
+                now.kill(); // and leaves its lock file behind
+                QVERIFY(now.waitForFinished());
+                QVERIFY(QFile::exists(lock(dir)));
+                App after(dir.path(), released);
+                QVERIFY(opens(after, dir)); // at once
+                after.kill();
+                QVERIFY(after.waitForFinished());
+                App again(dir.path());
+                QVERIFY(opens(again, dir));
+            }
+        }
+        { // The released one quits while this one runs, and deletes the lock file that is this one's by then.
+            QTemporaryDir dir;
+            QVERIFY(home(dir));
+            auto old = std::make_unique<App>(dir.path(), released);
+            QVERIFY(opens(*old, dir));
+            QVERIFY(QFile::remove(lock(dir))); // stands for the moment between its unlocking and its deleting
+            App now(dir.path());
+            QVERIFY(opens(now, dir));
+            QFile::remove(lock(dir)); // what the end of `old` does; it is killed so that it happens once
+            old->kill();
+            QVERIFY(old->waitForFinished());
+            QVERIFY(opens(now, dir)); // taken again within a second
+            App third(dir.path(), released);
+            QVERIFY(third.waitForFinished(15000));
+            QVERIFY(running(third.said.constData()));
+        }
     }
 
     // A copy that crashed left its lock file, and its process ID now belongs to a running copy elsewhere,
@@ -219,7 +306,7 @@ private slots:
         lock.write(QByteArray::number(running.processId()) + "\n" KY_EXECUTABLE "\n" + QSysInfo::machineHostName().toLocal8Bit() + '\n');
         lock.close();
         App again(home.path());
-        QVERIFY2(!again.waitForFinished(3000), "it took itself for running");
+        QVERIFY2(!again.waitForFinished(3000) && !again.said.contains("already running"), "it took itself for running");
         QCOMPARE(again.state(), QProcess::Running);
     }
 

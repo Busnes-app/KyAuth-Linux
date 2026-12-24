@@ -144,10 +144,11 @@ int main(int argc, char *argv[])
                                   : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                                         + QLatin1Char('/') + appDir;
     QDir().mkpath(dataDir);
-    if (!ky::ownFolder(dataDir)) {
-        std::fprintf(stderr, KY_BRAND_NAME " is already running.\n");
-        return 1;
-    }
+    const auto owner = ky::Owner::of(dataDir);
+    const bool held = owner->state() == ky::Owner::Held; // if not, the window says why and does nothing else
+    if (!held)
+        std::fprintf(stderr, owner->state() == ky::Owner::Running ? KY_BRAND_NAME " is already running.\n"
+                                                                 : KY_BRAND_NAME " could not lock its data folder.\n");
     // Materialize the application's platform trust source before requests filter
     // weak anchors and disable Qt's otherwise lazy root loading. Private CAs must
     // be installed in the platform store. Controller never adds fallback anchors.
@@ -155,7 +156,7 @@ int main(int argc, char *argv[])
     tls.setCaCertificates(QSslConfiguration::systemCaCertificates());
     QSslConfiguration::setDefaultConfiguration(tls);
     // Smoke runs use a cheap KDF; the real one costs 128 MiB.
-    Controller controller(dataDir, smoke ? ky::ScryptParams{1024, 8, 1} : ky::ScryptParams{});
+    Controller controller(dataDir, smoke ? ky::ScryptParams{1024, 8, 1} : ky::ScryptParams{}, owner);
 
 #ifdef KYAUTH_QR
     QZXing::registerQMLTypes();
@@ -177,7 +178,8 @@ int main(int argc, char *argv[])
 
     if (smoke)
         runSmokeTest(controller, theme, app, engine.rootObjects().constFirst());
-    else
+    else if (held)
         controller.startPush();
-    return app.exec();
+    const int code = app.exec();
+    return held ? code : 1;
 }

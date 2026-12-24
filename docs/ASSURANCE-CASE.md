@@ -67,7 +67,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
    | QR pairing (`register`) | No, but HMAC-bound to the QR token both ways: the token never crosses the wire, the request proof covers origin and exact body, the reply proof covers origin, request hash and exact reply (`pairingProof`, `pairingReplyVerified`, `src/core/protocol.cpp`) | Block pairing. Nothing saved from an unproven reply |
    | PIN pairing (`register`) | No: it enrols the key | Its own key enrolled, or the PIN spent; forged `deviceId`. A reply for another `userId` is refused. Trust on first use |
    | MFA answer (`/api/mfa/push/respond`) | Yes: origin, user, device, challenge, purpose, expiry, decision, digits | Block or delay an answer, show a false result. Never an approval |
-   | Unpairing (`revoke`) | Yes: origin, device, time | Block it, or claim the phone was removed or is still needed. Never another device's removal |
+   | Unpairing (`revoke`) | Yes: origin, device, time | Block it, or claim the phone was removed or is still needed. Without a yes the pairing stays until the user removes it. Never another device's removal |
    | Push-token update (`push-token`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The push endpoint and RFC 8291 keys it carries |
 
    With the push endpoint and keys, a forged sealed request can be delivered: it can show attacker
@@ -79,8 +79,8 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 3. **D-Bus → UnifiedPush connector.** Calls must carry KyAuth's token and come from the
    current owner of the chosen distributor's bus name (`src/app/unifiedpush.cpp`).
 4. **App → its files.** `vault.json` is scrypt plus AES-256-GCM, written atomically with mode
-   0600 (`src/core/vault.cpp`). One process owns the data directory (`ownFolder`, taken in
-   `src/app/main.cpp` before anything is read).
+   0600 (`src/core/vault.cpp`, `writeFile` in `src/core/disk.cpp`). One process owns the data directory
+   (`ky::Owner`, taken in `src/app/main.cpp` before anything is read), also beside a released version.
 5. **Flatpak sandbox.** The app gets Wayland or X11, the network, and two D-Bus names: the
    UnifiedPush distributors and notifications. No filesystem access is granted
    (`packaging/flatpak/app.busnes.kyauth.yaml`). Krotri Auth is a separate app with its own ID, folders
@@ -110,7 +110,8 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 |---|---|---|
 | Secrets at rest | AES-256-GCM under a scrypt key (N=2^17, r=8, p=1), random 16-byte salt, fixed associated data, file mode 0600, atomic write | `src/core/vault.cpp`, `src/core/crypto.cpp` (`scrypt`, `aesGcmSeal`) |
 | Tampered vault demanding huge work | scrypt parameters bounded on open (N ≤ 2^18 and a power of two, N < 2^(16r), r ≤ 8, p = 1, 16-byte salt) | `readHeader` (`src/core/vault.cpp`), used by `Vault::readable` and `Vault::derive` |
-| Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An unsaved attempt, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
+| Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An attempt the disk did not confirm, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
+| A vault lost to another copy, a newer format or a crash | One owner per folder; no write over a changed or unknown vault; a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `knownShape`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
 | Weak passcodes | At least 6 characters; common and sequential PINs refused | `passcodeProblem` |
 | Undersized TOTP keys | Import and generation require 10 decoded bytes (80 bits) for SHA1/SHA256/SHA512; keys under 16 bytes show a "Short key" warning. Storage validation retains older records under 80 bits, while the account screen shows provider re-enrolment guidance and copying is refused without changing the clipboard | `src/core/totp.cpp` (`parseOtpauth`, `totpCode`, `TotpEntry::fromJson`), `Controller::accounts` / `copyCode`, `qml/Main.qml`; `tests/test_totp.cpp`, `tests/test_controller.cpp` |
 | Plaintext or forged push | RFC 8291 decryption only; one record; the padding delimiter is checked | `webPushDecrypt` |
@@ -137,8 +138,12 @@ affected by SHA-1's collision weakness.
 - **An older copy put back is not noticed.** Someone who can write the data folder can restore an earlier
   `vault.json`, with accounts or a pairing removed since, or reset the count in `state.json`. Neither shows
   them anything without the passcode.
-- **After an unpairing the server did not confirm,** it can still make the phone ring until the device is
-  removed there. The app shows and answers nothing of it.
+- **After "Remove from this phone only",** the server can still make the phone ring until the device is removed
+  there. The app shows and answers nothing of it.
+- **A copy of a released version that was open already** and lost its lock file works beside this one. This one
+  never writes over a vault that changed since it was read; the released one does not look. Between that look and
+  the write there is a moment in which a change could still be lost.
+- **A failing disk.** When the storage does not confirm a write, the app says so. It cannot make it hold.
 - **The device is graded `none`.** There is no hardware attestation, so it cannot be used for
   MFA-grade device sign-on.
 - **PIN pairing is trust on first use.** An attacker with a certificate this machine trusts for
