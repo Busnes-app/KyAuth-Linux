@@ -134,6 +134,11 @@ affected by SHA-1's collision weakness.
 
 - **No hardware keystore.** A copied `vault.json` can be attacked offline at scrypt speed.
   A 6-digit PIN falls in about 6 hours on a 20-core desktop (README). Use a passphrase.
+- **An older copy put back is not noticed.** Someone who can write the data folder can restore an earlier
+  `vault.json`, with accounts or a pairing removed since, or reset the count in `state.json`. Neither shows
+  them anything without the passcode.
+- **After an unpairing the server did not confirm,** it can still make the phone ring until the device is
+  removed there. The app shows and answers nothing of it.
 - **The device is graded `none`.** There is no hardware attestation, so it cannot be used for
   MFA-grade device sign-on.
 - **PIN pairing is trust on first use.** An attacker with a certificate this machine trusts for
