@@ -1,9 +1,15 @@
 #include "vault.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSet>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace ky {
@@ -22,6 +28,18 @@ bool isRun(const QString &pin)
     }
     const int n = pin.size() - 1;
     return up == n || down == n || same == n;
+}
+
+// A rename or removal is on the disk only once its folder is. Without that, pulling the battery could
+// bring back an erased vault or forget a wrong passcode. There is nothing to report: the change is
+// already what every reader sees, so a caller told "failed" would undo in memory what the file holds.
+void syncFolderOf(const QString &path)
+{
+    const int fd = ::open(QFile::encodeName(QFileInfo(path).path()).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    ::fsync(fd);
+    ::close(fd);
 }
 
 struct Header {
@@ -163,7 +181,41 @@ bool writeFileAtomic(const QString &path, const QByteArray &bytes)
     if (!f.open(QIODevice::WriteOnly))
         return false;
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    return f.write(bytes) == bytes.size() && f.commit();
+    if (f.write(bytes) != bytes.size() || !f.commit())
+        return false;
+    syncFolderOf(path);
+    return true;
+}
+
+bool ownFolder(const QString &folder)
+{
+    // A lock the kernel drops with the process. QLockFile also believes the process ID in the file, and
+    // in a sandbox the next start can have the same one: after a crash the app would call itself running.
+    for (;;) {
+        const int fd = ::open(QFile::encodeName(folder + QStringLiteral("/kyauth.lock")).constData(),
+                              O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        struct stat s;
+        if (fd < 0)
+            return false;
+        if ((::flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) || ::fstat(fd, &s) != 0) {
+            ::close(fd);
+            return false;
+        }
+        if (s.st_nlink > 0)
+            return true; // stays open until the process ends
+        ::close(fd); // an older version removed the file as it quit
+    }
+}
+
+bool removeFile(const QString &path)
+{
+    const QString target = QFileInfo(path).canonicalFilePath(); // "" when missing
+    if (!target.isEmpty() && QFile::remove(target))
+        syncFolderOf(target);
+    QFile::remove(path);
+    syncFolderOf(path);
+    const QFileInfo left(path);
+    return !left.exists() && !left.isSymLink();
 }
 
 } // namespace ky

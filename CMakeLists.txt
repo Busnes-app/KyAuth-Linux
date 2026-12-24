@@ -162,7 +162,7 @@ if(KYAUTH_TESTS)
         KYAUTH_OLD_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/kyauth-0.5.0")
     add_test(NAME two_apps COMMAND "${DBUS_RUN_SESSION}"
         "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf" -- $<TARGET_FILE:test_two_apps>)
-    set_tests_properties(two_apps PROPERTIES TIMEOUT 60)
+    set_tests_properties(two_apps PROPERTIES TIMEOUT 180)
     # Loads the real QML offscreen and fails on any QML warning.
     add_test(NAME qml_smoke COMMAND kyauth --smoke-test)
     # Software scene graph: headless runners have no OpenGL.

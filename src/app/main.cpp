@@ -3,7 +3,6 @@
 
 #include <QDir>
 #include <QGuiApplication>
-#include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -20,6 +19,12 @@
 #endif
 
 namespace {
+
+#ifdef KYAUTH_UBUNTU_TOUCH
+#define KY_FOLDER KY_CLICK_NAME // the click confinement path
+#else
+#define KY_FOLDER KY_DATA_DIR
+#endif
 
 int g_warnings = 0;
 
@@ -111,14 +116,12 @@ int main(int argc, char *argv[])
     qputenv("QML_DISABLE_DISK_CACHE", "1");
 #endif
 #ifdef KYAUTH_UBUNTU_TOUCH
-    const QString appDir = QStringLiteral(KY_CLICK_NAME); // the click confinement path
     // Lomiri sizes UIs in grid units of 8 px at 1x; a plain Qt Quick app must scale itself.
     const int gridUnit = qEnvironmentVariableIntValue("GRID_UNIT_PX");
     if (gridUnit > 0 && qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR"))
         qputenv("QT_SCALE_FACTOR", QByteArray::number(gridUnit / 8.0));
-#else
-    const QString appDir = QStringLiteral(KY_DATA_DIR);
 #endif
+    const QString appDir = QStringLiteral(KY_FOLDER);
     QGuiApplication app(argc, argv);
     // On UT, Qt's own cache paths must fall inside the click's confined directories.
     QGuiApplication::setApplicationName(appDir);
@@ -135,10 +138,8 @@ int main(int argc, char *argv[])
     const QString dataDir = smoke ? smokeDir.path()
                                   : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                                         + QLatin1Char('/') + appDir;
-    // One process owns the data directory: two would each write their own copy of the vault.
     QDir().mkpath(dataDir);
-    QLockFile owner(dataDir + QStringLiteral("/kyauth.lock"));
-    if (!owner.tryLock(0)) {
+    if (!ky::ownFolder(dataDir)) {
         std::fprintf(stderr, KY_BRAND_NAME " is already running.\n");
         return 1;
     }

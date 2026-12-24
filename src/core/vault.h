@@ -44,7 +44,12 @@ private:
     ScryptParams m_params;
 };
 
-// Writes atomically with owner-only permissions.
+// Writes atomically with owner-only permissions. True once the new file is in place, on the disk.
 bool writeFileAtomic(const QString &path, const QByteArray &bytes);
+// Makes this process the owner of `folder` for as long as it runs, before anything in it is read: two
+// would each write their own copy of the vault. False when another one owns it.
+bool ownFolder(const QString &folder);
+// Removes a file, behind a link too, and puts that on the disk. True when nothing is left at `path`.
+bool removeFile(const QString &path);
 
 } // namespace ky
