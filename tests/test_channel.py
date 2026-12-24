@@ -7,6 +7,7 @@ holds the built one to the same."""
 
 import gzip
 import json
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -17,10 +18,19 @@ IDS = json.loads((ROOT / "packaging/app-id.json").read_text())
 KY, KROTRI = IDS["ky"], IDS["krotri"]
 
 
+def elf(kind=3, head=3):
+    """The start of an ELF file with one program header; 3 names the loader, as only a program needs it."""
+    return b"\x7fELF\2\1\1".ljust(16, b"\0") + struct.pack("<HHIQQQIHHHHHH", kind, 62, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0) \
+        + struct.pack("<I", head).ljust(56, b"\0")
+
+
+ELF = elf()
+
+
 def program(app_id, click, name, folder, extra=b""):
     text = json.dumps({"id": app_id, "click": click, "program": name, "folder": folder,
                        "name": "KyAuth" if app_id == KY else "Krotri Auth"}, separators=(",", ":"))
-    return b"\x7fELF\0" + app_id.encode("utf-16-le") + b"\0KY-APP-IDENTITY" + text.encode() + b"\0" + extra
+    return ELF + app_id.encode("utf-16-le") + b"\0KY-APP-IDENTITY" + text.encode() + b"\0" + extra
 
 
 KY_FLATPAK = program(KY, "kyauth.busnes", "kyauth", "kyauth")
@@ -160,27 +170,52 @@ class Channel(unittest.TestCase):
         built = "was built to be"
         for why, binary in {
             built: KROTRI_FLATPAK,
-            "nothing this check knows": b"\x7fELF",
+            "nothing this check knows": ELF,
             f"names {KROTRI}": KY_FLATPAK + KROTRI.encode("utf-16-le"),
             "names auth.krotri": KY_FLATPAK + b"auth.krotri",
             f"{built} [": KY_FLATPAK + KROTRI_FLATPAK,
-            f"{built} [('kyauth', ": KY_CLICK,  # it would use the click's folder
+            f"{built} [{{'id': ": KY_CLICK,  # it would use the click's folder
         }.items():
             with self.subTest(flatpak=why):
                 self.refused(why, "ky", self.repo((KY, self.app(binary=binary))))
         for why, binary in {built: KROTRI_CLICK, "names auth.krotri": KY_CLICK + b"auth.krotri", f"{built} [": KY_FLATPAK}.items():
             with self.subTest(click=why):
                 self.refused(why, "ky", self.click(binary=binary))
-        # Not only the program that is started.
-        self.refused(built, "ky", self.repo((KY, self.app(files={"files/lib/other": KROTRI_FLATPAK}))))
-        self.refused(built, "ky", self.click(files={"lib/other": KROTRI_CLICK}))
-        self.refused("its programs", "ky", self.repo((KY, self.app(files={"files/bin/helper": b"\x7fELF"}))))
+        self.refused("its programs", "ky", self.repo((KY, self.app(files={"files/bin/helper": ELF}))))
         no_use = KY_FLATPAK.replace(KY.encode("utf-16-le"), b"")
         self.refused(f"does not use {KY}", "ky", self.repo((KY, self.app(binary=no_use))))
         for name, data in {"files/share/notice.txt": KROTRI.encode(), "files/share/x.xml.gz": gzip.compress(KROTRI.encode()),
                            f"files/share/{KROTRI}/x": b""}.items():
             with self.subTest(name):
                 self.refused(f"names {KROTRI}", "ky", self.repo((KY, self.app(files={name: data}))))
+
+    def test_only_what_is_started_counts(self):
+        """The right program somewhere else in the package says nothing about the one that runs."""
+        script, inside = b"#!/bin/sh\nexec sh\n", KY_FLATPAK[len(ELF):]
+        for binary, why in {ELF: "was built to be nothing this check knows", script: "is no ELF program", b"": "is no ELF program",
+                            script + inside: "is no ELF program", b"\x7fELF" + inside: "is no ELF program",
+                            elf(kind=1) + inside: "is no ELF program", elf(head=1) + inside: "is no ELF program",
+                            "../lib/kyauth": "is no plain file"}.items():
+            for place in ("files/lib/kyauth", "files/lib/bin/kyauth", "files/share/.kyauth", "files/share/kyauth.gz"):
+                right = gzip.compress(KY_FLATPAK) if place.endswith(".gz") else KY_FLATPAK
+                with self.subTest(place, binary=binary):
+                    out = self.refused(f"files/bin/kyauth {why}", "ky", self.repo((KY, self.app(binary=binary, files={place: right}))))
+                    self.assertIn(f"{place} says which app it is, and only files/bin/kyauth may", out)
+            if isinstance(binary, bytes):
+                with self.subTest("click", binary=binary):
+                    out = self.refused(f"kyauth {why}", "ky", self.click(binary=binary.replace(inside, KY_CLICK[len(ELF):]),
+                                                                          files={"lib/kyauth": KY_CLICK}))
+                    self.assertIn("lib/kyauth says which app it is, and only kyauth may", out)
+        # A second one is a fault also beside the right program.
+        self.refused("files/lib/other says which app it is", "ky", self.repo((KY, self.app(files={"files/lib/other": KROTRI_FLATPAK}))))
+        self.refused("lib/other says which app it is", "ky", self.click(files={"lib/other": KY_CLICK}))
+        folder = {n.replace("files/bin/", "files/real/"): d for n, d in self.app().items()}
+        self.refused("files/bin/kyauth is no plain file", "ky", self.repo((KY, {**folder, "files/bin": "real"})))
+        gone = self.app()
+        del gone["files/bin/kyauth"]
+        self.refused("files/bin/kyauth is no plain file", "ky", self.repo((KY, gone)))
+        self.refused("its push-helper says ['import os']", "ky", self.click(files={
+            "push-helper": (ROOT / "packaging/click/push-helper").read_bytes() + b"import os\n"}))
 
     def test_every_permission(self):
         meta = metadata(KY, "kyauth")

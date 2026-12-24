@@ -3,13 +3,15 @@
 KyAuth and Krotri Auth are two apps. Everything below is KyAuth's: its update replaces the app people
 already have, so it can only ever be KyAuth. `scripts/check-channel.py` stops the release, before the
 signing key is loaded and again on the finished files, if a Flatpak or a click carries another ID or name,
-holds a program that was built to be another app, or asks for a permission its manifest does not list. A file it
-cannot read stops the release too. What a package shows to the system (launcher, bus service,
+starts a program that says it was built to be another app, or asks for a permission its manifest does not list. It reads
+that from the one file the package starts, which must be an ELF program, and refuses a package in which any other file
+says it too. A file it cannot read stops the release as well. What a package shows to the system (launcher, bus service,
 shop entry, icons) must be exactly what this source makes, with nothing added. A bundle gets its place among the
 release files only after it has passed.
 
-The check proves which app a file is and what it may reach. It does not prove what the code in it does: that rests
-on the source, its review and the build that made the file.
+The check finds a mix-up of our own builds, and shows what a package may reach. It does not prove who built the program
+or what it does: anyone can build a program that says it is KyAuth. That rests on the source, its review and the build
+that made the file.
 
 **Krotri Auth has no release yet.** Its ID is `com.krotri.auth`, and `auth.krotri` for the Ubuntu Touch
 click. It can never change after the first release: updates, data folders and push registrations hang on

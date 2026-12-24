@@ -6,9 +6,12 @@
 Takes OSTree repositories from flatpak-builder, Flatpak bundles and clicks. An update replaces the app a
 person already has, so KyAuth's channel may hold nothing but KyAuth. Everything is read out of the finished
 file: every file the system gets to see (launcher, bus service, shop entry, icons) must be the one this source makes
-and there may be no other, what the program inside was built to be, and every permission. The IDs are in
-packaging/app-id.json, names and icons in packaging/brand, the permissions in packaging/flatpak and
-packaging/click. It proves which app a file is and what it may reach, not what the program does with that.
+and there may be no other, what the one program they start says it was built to be, and every permission. The IDs are
+in packaging/app-id.json, names and icons in packaging/brand, the permissions in packaging/flatpak and packaging/click.
+
+It finds a mix-up of our own builds. It does not prove what the program does, or that this source made it: whoever
+builds a program can write any identity into it. Other files, such as libraries, are only searched for the names of
+other apps and for a second identity.
 Krotri Auth has no channel yet, so nothing may be published as krotri.
 Ends with 1 when a file is refused and 2 when one cannot be read. Nothing may be published after either.
 Needs cmake, ostree for a repository, flatpak too for a bundle, and dpkg-deb for a click."""
@@ -18,6 +21,7 @@ import gzip
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -87,28 +91,43 @@ def read_json(path):
     return json.loads(path.read_text(), object_pairs_hook=once) if path.is_file() else {}
 
 
-def programs(tree, app, folder):
-    """Faults of the files in an unpacked package: one program was built to be this app, and nothing is another's."""
-    built, faults, uses_own_id = [], [], False
+def is_program(data):
+    """An ELF program: 64 bit, little endian, and with the loader it is started by, which a library has no need of."""
+    if len(data) < 64 or data[:6] != b"\x7fELF\2\1":
+        return False
+    kind, first, (size, count) = int.from_bytes(data[16:18], "little"), int.from_bytes(data[32:40], "little"), struct.unpack_from("<HH", data, 54)
+    return kind in (2, 3) and size == 56 and any(data[first + size * n:first + size * n + 4] == b"\3\0\0\0" for n in range(min(count, 100)))
+
+
+def programs(tree, app, started, folder):
+    """Faults of the files in an unpacked package. `started` is what the launcher, the bus service and the metadata
+    start. Only that file says which app this is, and nothing else may say it: a program that is somewhere else in the
+    package is not the one that runs."""
+    faults, start = [], tree / started
     for path in sorted(tree.rglob("*")):
         if path.is_symlink():  # where it leads, never what is there
             data = os.fsencode(os.readlink(path))
         elif path.is_file():
             data = path.read_bytes()
-            data = gzip.decompress(data) if path.suffix == ".gz" else data
+            data = gzip.decompress(data) if path.suffix == ".gz" and path != start else data
         else:
             data = b""
         where = str(path.relative_to(tree))
-        # Debug information repeats it, so the same one twice is one.
-        built += [(path.name, json.loads(m)) for m in sorted(set(re.findall(rb"KY-APP-IDENTITY(\{[^{}]*\})", data)))]
-        uses_own_id = uses_own_id or path.name == app.program and app.id.encode("utf-16-le") in data
         faults += [f"{where} names {other}" for other in app.others
                    if other in where or any(other.encode(code) in data for code in ("utf-8", "utf-16-le"))]
-    if built != [(app.program, app.identity(folder))]:
-        faults.append(f"the program in it was built to be {built or 'nothing this check knows'}, "
-                      f"not {app.identity(folder)}")
-    if not uses_own_id:
-        faults.append(f"the program does not use {app.id}")
+        if path != start and b"KY-APP-IDENTITY" in data:
+            faults.append(f"{where} says which app it is, and only {started} may")
+    if any(p.is_symlink() for p in (start, *start.parents) if p != tree and tree in p.parents) or not start.is_file():
+        return faults + [f"{started} is no plain file, and it is what gets started"]
+    data = start.read_bytes()
+    if not is_program(data):
+        faults.append(f"{started} is no ELF program, and it is what gets started")
+    # Debug information repeats it, so the same one twice is one.
+    built = [json.loads(m) for m in sorted(set(re.findall(rb"KY-APP-IDENTITY(\{[^{}]*\})", data)))]
+    if built != [app.identity(folder)]:
+        faults.append(f"{started} was built to be {built or 'nothing this check knows'}, not {app.identity(folder)}")
+    if app.id.encode("utf-16-le") not in data:
+        faults.append(f"{started} does not use {app.id}")
     return faults
 
 
@@ -185,7 +204,7 @@ def app_faults(tree, app):
     led = links(tree, "export", "metadata")
     if led:
         return [f"links where only files belong: {led}"]
-    faults = programs(tree, app, app.folder)
+    faults = programs(tree, app, f"files/bin/{app.program}", app.folder)
     faults += differ("its programs", sorted(p.name for p in tree.glob("files/bin/*")), [app.program])
     export = tree / "export"
     found = {str(p.relative_to(export)): p for p in export.rglob("*") if not p.is_dir()}
@@ -231,7 +250,7 @@ def click(path, app):
         if led:
             return [f"links where only files belong: {led}"]
         manifest = read_json(control / "manifest")
-        faults = programs(tree, app, app.click)
+        faults = programs(tree, app, app.program, app.click)
         faults += differ("the click is", manifest.get("name"), app.click)
         faults += differ("its name", manifest.get("title"), app.name)
         # The hooks say what is started and under which profile, so nothing may be added to them.
@@ -243,6 +262,7 @@ def click(path, app):
             faults += differ(f"{name} allows", found, want)
         faults += same("kyauth.desktop", tree / "kyauth.desktop", app.launcher)
         faults += same("kyauth.png", tree / "kyauth.png", (app.art / "click.png").read_bytes())
+        faults += same("push-helper", tree / "push-helper", (ROOT / "packaging/click/push-helper").read_bytes())
         faults += differ("its push helper", read_json(tree / "push-helper.json"), {"exec": "push-helper", "app_id": f"{app.click}_{app.program}"})
         return faults
 
