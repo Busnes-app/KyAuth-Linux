@@ -13,6 +13,12 @@ class TestVault : public QObject {
 
     const ScryptParams fast{1024, 8, 1};
 
+    static bool put(const QString &path, const QByteArray &text)
+    {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+    }
+
 private slots:
     void passcodePolicy()
     {
@@ -71,7 +77,7 @@ private slots:
             QJsonObject k = kdf;
             k.insert(QLatin1String(bad.first), bad.second);
             o.insert(QStringLiteral("kdf"), k);
-            QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
+            QVERIFY(put(path, QJsonDocument(o).toJson()));
             QVERIFY(!Vault::readable(path)); // refused before any passcode is counted
             QVERIFY(!Vault::open(path, QStringLiteral("402917")));
         }
@@ -79,10 +85,10 @@ private slots:
         k.insert(QStringLiteral("n"), double(1u << 16));
         k.insert(QStringLiteral("r"), 1);
         o.insert(QStringLiteral("kdf"), k);
-        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
+        QVERIFY(put(path, QJsonDocument(o).toJson()));
         QVERIFY(!Vault::readable(path));
         o.insert(QStringLiteral("kdf"), kdf);
-        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
+        QVERIFY(put(path, QJsonDocument(o).toJson()));
         QVERIFY(Vault::open(path, QStringLiteral("402917"))); // the untouched header still opens
     }
 
@@ -99,9 +105,9 @@ private slots:
         f.close();
         QVERIFY(Vault::readable(path));
         o.insert(QStringLiteral("v"), 2);
-        QVERIFY(writeFile(path, QJsonDocument(o).toJson()));
+        QVERIFY(put(path, QJsonDocument(o).toJson()));
         QVERIFY(!Vault::readable(path));
-        QVERIFY(writeFile(path, "{\"v\":1"));
+        QVERIFY(put(path, "{\"v\":1"));
         QVERIFY(!Vault::readable(path));
     }
 

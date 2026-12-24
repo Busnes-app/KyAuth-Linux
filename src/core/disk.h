@@ -2,9 +2,12 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <memory>
 
 namespace ky {
+
+// Everything here changes only what this app made itself. Anything else in its way stays as it is and is named.
 
 // What became of a change on the disk.
 struct Result {
@@ -15,23 +18,42 @@ struct Result {
         Taken,   // a new file was asked for and there is one already; nothing changed
         Changed, // the file is not the one that was read before; nothing changed
         NotOurs, // the folder or its lock is no longer this copy's; nothing changed
+        InTheWay, // what is at `where` was not made by this app, or cannot be told; nothing changed
     };
     What what = No;
     int error = 0; // errno, or 0 when there is none
+    QString where = {};
     explicit operator bool() const { return what == Yes || what == Unsure; }
 };
 
+// A whole file, read with a limit. It opens no pipe or device and never waits.
+struct Content {
+    enum What {
+        Missing,
+        Fine,
+        Refused, // it cannot be read, is no regular file, or is larger than the limit
+    };
+    What what = Refused;
+    QByteArray bytes;
+    bool own = false;      // this user's
+    bool tooLarge = false;
+};
+// A vault with 1,000 accounts needs less than 1 MiB.
+constexpr qint64 kVaultLimit = 16 << 20, kStateLimit = 1 << 20;
+Content readFile(const QString &path, qint64 limit, bool follow);
+
 // Makes this process the only one that works in a folder, for as long as the object lives. It holds two
-// files with the kernel's lock. `kyauth.lock` is QLockFile's in released versions: they take it for stale by
-// its process ID or its age, but they never delete it while another process holds the kernel's lock. They do
-// delete it by name as they quit, whoever holds it by then. So there is also `owner.lock`, which only this
-// version and later ones know and never delete.
+// files with the kernel's lock and never writes to them or deletes them: a lock file can be another name of
+// any other file. `kyauth.lock` is QLockFile's in released versions: they take it for stale by its process ID or
+// its age, but they never delete it while another process holds the kernel's lock. They do delete it by name
+// as they quit, whoever holds it by then. So there is also `owner.lock`, which only this version and later ones
+// know.
 class Owner {
 public:
     enum State {
         Held,
         Running, // another copy, released or new, has the folder
-        Failed,  // it could not be locked at all; see error()
+        Failed,  // it could not be locked at all; see error() and inTheWay()
     };
     static std::shared_ptr<Owner> of(const QString &folder);
     // Only notices when the folder is replaced at its path. For tests, which drive several in one process.
@@ -42,6 +64,8 @@ public:
 
     State state() const { return m_state; }
     int error() const { return m_error; }
+    // What is at a lock file's name and is no lock file of this app; "" when that is not the reason.
+    QString inTheWay() const { return m_inTheWay; }
     // The folder at the path is still the one that was locked. A lock file that somebody deleted is taken
     // again; false when another copy was faster. Call it from one thread.
     bool holds();
@@ -49,7 +73,6 @@ public:
 private:
     explicit Owner(const QString &folder);
     State lock(const char *name, int *fd);
-    State lockReleased();
     bool same(const QByteArray &path, int fd) const;
 
     QByteArray m_folder;
@@ -59,26 +82,33 @@ private:
     bool m_locks = false;
     State m_state = Failed;
     int m_error = 0;
+    QString m_inTheWay;
 };
 
 struct Write {
     std::shared_ptr<Owner> owner; // checked last, just before the file is put in place
-    bool fresh = false;                 // there must be no file yet: it is never replaced
-    // The file must still hold these bytes. Then a link is followed; without it a link is replaced.
-    const QByteArray *expected = nullptr;
+    // The bytes the file must still hold. Without them there must be no file yet: none is ever replaced unread.
+    // A link is never followed and never replaced.
+    const QByteArray *was = nullptr;
 };
 // Writes a whole file with owner-only permissions, or leaves the old one as it is.
-Result writeFile(const QString &path, const QByteArray &bytes, const Write &how = {});
+Result writeFile(const QString &path, const QByteArray &bytes, const Write &how);
 
 struct Removal {
-    Result::What what = Result::No; // Yes, Unsure or No, for the entry at `path`
+    Result::What what = Result::No; // for the entry at `path`; InTheWay: it is not this app's to delete
     int error = 0;
-    QString left; // something that may hold the vault is still there: not deleted, or not this app's to delete
+    explicit operator bool() const { return what == Result::Yes || what == Result::Unsure; }
+    // What is still there and may hold the vault. This app deletes none of it.
+    QString target;         // the entry was a link, and led here
+    bool otherName = false; // the file has another name somewhere (a hard link)
+    QStringList copies;     // in the same folder: named after the vault, or in its format
 };
-// Removes an entry, never what a link leads to. Nothing there is Yes.
-Removal removeEntry(const QString &path);
-// Removes a vault with its unfinished copies. What a link leads to goes too, but only if it is a regular
-// file of this user in the vault's format.
-Removal removeVault(const QString &path);
+// Removes a regular file of this user that has no other name. Nothing there is Yes.
+Removal removePlain(const QString &path, const std::shared_ptr<Owner> &owner = {});
+// Removes the entry of a vault, never what a link leads to, and the file a write of this app left unfinished
+// beside it. Nothing else.
+Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner = {});
+// The name under which a file is written before it is put in place. No person and no other program makes it.
+QString unfinishedName(const QString &path);
 
 } // namespace ky

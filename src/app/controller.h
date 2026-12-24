@@ -28,8 +28,9 @@ class Controller : public QObject {
     Q_PROPERTY(bool vaultUnreadable READ vaultUnreadable NOTIFY tick) // the last unlock could not read the vault
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY tick)
     Q_PROPERTY(int unreadableAccounts READ unreadableAccounts NOTIFY tick) // kept in the vault, not in `accounts`
-    // The vault holds something this version does not know: codes are shown and nothing is changed.
+    // The vault holds something this version does not know, or is a link: codes are shown and nothing is changed.
     Q_PROPERTY(bool readOnly READ readOnly NOTIFY tick)
+    Q_PROPERTY(QString readOnlyWhy READ readOnlyWhy NOTIFY tick)
     // The server gave no clear yes to the last unpairing: try again, or forget the pairing here only.
     Q_PROPERTY(bool unpairOpen READ unpairOpen NOTIFY tick)
     Q_PROPERTY(QVariantMap pairing READ pairing NOTIFY pairingChanged)
@@ -67,6 +68,7 @@ public:
     QVariantList accounts() const;
     int unreadableAccounts() const;
     bool readOnly() const { return m_readOnly; }
+    QString readOnlyWhy() const;
     bool unpairOpen() const { return m_unpairOpen && !pairing().isEmpty(); }
     QVariantMap pairing() const;
     QString pushStatus() const { return m_pushStatus; }
@@ -107,6 +109,7 @@ public:
     Q_INVOKABLE void approve(const QString &challengeId, const QString &digits);
     Q_INVOKABLE void deny(const QString &challengeId);
     Q_INVOKABLE void clearNotice();
+    void lookNotSaved(const ky::Result &why); // Theme::notSaved
 
     // Ubuntu Touch PushClient glue.
     Q_INVOKABLE void ubuntuPushToken(const QString &token);
@@ -127,20 +130,22 @@ private:
     // `kind` only colours the notice: danger | warning | success | info.
     void say(const QString &text, const char *kind = "danger");
     void setPushStatus(const QString &s);
-    void loadState();
+    // state.json, and what is in it. Refused also when a member this version needs has another form.
+    ky::Content readState(QJsonObject *o);
+    void loadState(); // if the file is not the one that was read or written last
     ky::Result saveState();
     void keepState(); // saveState(), again and again until the disk confirms it
-    void readStateAgain(); // when somebody else wrote it
     // Saves the vault. If nothing was written, restores `before` and reports it.
     ky::Result saveVault(const QJsonObject &before);
     bool refuseReadOnly(); // true, with a notice, when nothing may be changed
     // Says that something was saved, and adds it when the disk did not confirm that.
     void saySaved(const ky::Result &r, const QString &text, const char *kind = "success");
-    QString diskProblem(int error) const;
+    QString diskProblem(const ky::Result &r) const;
     void clearChallenge();
     // Says `done`, and what is not. False, with nothing else changed, if the vault file could not be erased.
     bool wipe(const QString &done, const char *kind);
     QString vaultPath() const { return m_dir + QStringLiteral("/vault.json"); }
+    QString statePath() const { return m_dir + QStringLiteral("/state.json"); }
     bool vaultThere() const; // also when it cannot be read, or is a link to storage that is away
     void dropPairing(const QString &notice);
     QString unreadableNotice() const;
@@ -187,6 +192,7 @@ private:
     bool m_vaultUnreadable = false;
     bool m_unknownInside = false; // ...because its passcode is right and its contents are not a vault
     bool m_readOnly = false;
+    bool m_linked = false; // ...because the vault is a link
     bool m_unpairOpen = false;
     QTimer m_ticker;
     QNetworkAccessManager m_net;
@@ -194,6 +200,7 @@ private:
 
     // state.json: not secret, readable while locked.
     QByteArray m_stateFile; // its bytes as last read or written
+    bool m_stateRefused = false; // something is there that this version cannot count in
     int m_failures = 0;
     bool m_stateUnsaved = false;
     qint64 m_stateRetryMs = 0;

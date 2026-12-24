@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <cstdarg>
 #include <fcntl.h>
+#include <functional>
+#include <sys/stat.h>
 #include <sys/types.h>
 
 namespace steps {
@@ -21,6 +23,7 @@ inline int error = EIO;
 inline int count = 0;
 inline QByteArray only; // spoils every step of this name instead
 inline QByteArrayList seen;
+inline std::function<void(const QByteArray &)> meanwhile; // what another program does just before a step
 
 inline void healthy()
 {
@@ -30,6 +33,7 @@ inline void healthy()
     only.clear();
     count = 0;
     seen.clear();
+    meanwhile = nullptr;
 }
 inline void spoil(int step, How h)
 {
@@ -43,6 +47,8 @@ template <class Call> auto step(const char *name, Call call) -> decltype(call())
 {
     const int i = count++;
     seen << name;
+    if (meanwhile)
+        meanwhile(name);
     const bool mine = only.isEmpty() ? at >= 0 && (how == Ends ? i >= at : i == at) : only == name;
     if (!mine)
         return call();
@@ -62,6 +68,7 @@ int __real_rename(const char *from, const char *to);
 int __real_renameat2(int fromDir, const char *from, int toDir, const char *to, unsigned flags);
 int __real_link(const char *from, const char *to);
 int __real_unlink(const char *path);
+int __real_unlinkat(int dir, const char *name, int flags);
 int __real_flock(int fd, int operation);
 
 inline __attribute__((used)) int __wrap_open(const char *path, int flags, ...)
@@ -83,7 +90,9 @@ inline __attribute__((used)) ssize_t __wrap_write(int fd, const void *data, size
 }
 inline __attribute__((used)) int __wrap_fsync(int fd)
 {
-    return steps::step("sync", [=] { return __real_fsync(fd); });
+    struct stat s;
+    const bool folder = ::fstat(fd, &s) == 0 && S_ISDIR(s.st_mode);
+    return steps::step(folder ? "sync the folder" : "sync", [=] { return __real_fsync(fd); });
 }
 inline __attribute__((used)) int __wrap_syncfs(int fd)
 {
@@ -104,6 +113,10 @@ inline __attribute__((used)) int __wrap_link(const char *from, const char *to)
 inline __attribute__((used)) int __wrap_unlink(const char *path)
 {
     return steps::step("delete", [=] { return __real_unlink(path); });
+}
+inline __attribute__((used)) int __wrap_unlinkat(int dir, const char *name, int flags)
+{
+    return steps::step("delete", [=] { return __real_unlinkat(dir, name, flags); });
 }
 inline __attribute__((used)) int __wrap_flock(int fd, int operation)
 {

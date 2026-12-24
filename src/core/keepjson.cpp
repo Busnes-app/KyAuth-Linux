@@ -1,5 +1,6 @@
 #include "keepjson.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -61,7 +62,11 @@ QByteArray keepJson(const QJsonValue &now, const QByteArray &was)
     if (!before.isUndefined() && before == now)
         return was;
     QByteArray out;
-    const auto add = [&out](const QByteArray &part) { out += (out.isEmpty() ? "" : ",") + part; };
+    const auto add = [&out](const QByteArray &part) {
+        if (!out.isEmpty())
+            out += ',';
+        out += part;
+    };
     if (now.isObject() && before.isObject()) {
         const QJsonObject o = now.toObject();
         QVector<QByteArray> names, values;
@@ -72,24 +77,25 @@ QByteArray keepJson(const QJsonValue &now, const QByteArray &was)
             values << member.mid(member.indexOf(':', halves.at(0).size()) + 1).trimmed();
             keys << parse(halves.at(0)).toString();
         }
+        QHash<QString, int> last; // a name that is there twice counts the last time; the others stay
         for (int i = 0; i < keys.size(); ++i)
-            if (o.contains(keys.at(i))) // a name that is there twice counts the last time; the others stay
-                add(names.at(i) + ':' + (keys.lastIndexOf(keys.at(i)) == i ? keepJson(o.value(keys.at(i)), values.at(i)) : values.at(i)));
+            last.insert(keys.at(i), i);
+        for (int i = 0; i < keys.size(); ++i)
+            if (o.contains(keys.at(i)))
+                add(names.at(i) + ':' + (last.value(keys.at(i)) == i ? keepJson(o.value(keys.at(i)), values.at(i)) : values.at(i)));
         for (auto it = o.begin(); it != o.end(); ++it)
-            if (!keys.contains(it.key()))
+            if (!last.contains(it.key()))
                 add(print(it.key()) + ':' + print(it.value()));
         return '{' + out + '}';
     }
     if (now.isArray() && before.isArray()) {
-        const QVector<QByteArray> parts = cut(inside(was), ',');
-        int next = 0;
+        QHash<QByteArray, QList<QByteArray>> parts; // the old bytes of each value, in their order
+        for (const QByteArray &part : cut(inside(was), ','))
+            parts[print(parse(part))] << part;
         for (const QJsonValue &v : now.toArray()) {
-            int i = next;
-            while (i < parts.size() && parse(parts.at(i)) != v)
-                ++i;
-            const bool kept = i < parts.size();
-            add(kept ? parts.at(i) : print(v));
-            next = kept ? i + 1 : next;
+            const QByteArray plain = print(v);
+            const auto it = parts.find(plain);
+            add(it == parts.end() || it->isEmpty() ? plain : it->takeFirst());
         }
         return '[' + out + ']';
     }

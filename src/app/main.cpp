@@ -165,6 +165,7 @@ int main(int argc, char *argv[])
     Theme theme(smoke ? smokeDir.filePath(QStringLiteral("theme.ini"))
                       : QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
                             + QStringLiteral("/theme.ini"));
+    QObject::connect(&theme, &Theme::notSaved, &controller, &Controller::lookNotSaved);
     if (!smoke)
         theme.watchSystem();
 

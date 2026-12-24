@@ -51,6 +51,7 @@ add_compile_definitions(QT_NO_CAST_FROM_ASCII KYAUTH_VERSION="${PROJECT_VERSION}
 add_library(kyauthcore STATIC
     src/core/crypto.cpp
     src/core/disk.cpp
+    src/core/form.cpp
     src/core/keepjson.cpp
     src/core/protocol.cpp
     src/core/totp.cpp
@@ -132,7 +133,7 @@ if(KYAUTH_TESTS)
         add_test(NAME ${t} COMMAND test_${t})
     endforeach()
     # tests/disk_steps.h spoils these calls of src/core/disk.cpp, one at a time.
-    set(KYAUTH_DISK_STEPS open write fsync syncfs rename renameat2 link unlink flock)
+    set(KYAUTH_DISK_STEPS open write fsync syncfs rename renameat2 link unlink unlinkat flock)
     list(TRANSFORM KYAUTH_DISK_STEPS PREPEND "-Wl,--wrap=")
     target_link_options(test_disk PRIVATE ${KYAUTH_DISK_STEPS})
     # Every change that takes more than one step, stopped at each of them, and what the next start finds.
@@ -170,9 +171,9 @@ if(KYAUTH_TESTS)
     # The built app beside an existing KyAuth's data.
     add_executable(test_two_apps tests/test_two_apps.cpp)
     target_link_libraries(test_two_apps PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test)
-    set(KYAUTH_RELEASED_APP "" CACHE FILEPATH "A KyAuth program built from a release tag, to run beside this one")
+    set(KYAUTH_RELEASED_APPS "" CACHE PATH "A folder with KyAuth programs built from release tags, <tag>/kyauth, to run beside this one")
     target_compile_definitions(test_two_apps PRIVATE KYAUTH_APP="$<TARGET_FILE:kyauth>"
-        KYAUTH_RELEASED_APP="${KYAUTH_RELEASED_APP}"
+        KYAUTH_RELEASED_APPS="${KYAUTH_RELEASED_APPS}"
         KYAUTH_OLD_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/kyauth-0.5.0")
     add_test(NAME two_apps COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/private-session.sh" "${DBUS_RUN_SESSION}"
         $<TARGET_FILE:test_two_apps>)

@@ -943,7 +943,7 @@ ApplicationWindow {
                     }
                     Body {
                         visible: controller.readOnly
-                        text: qsTr("A newer version of %1 wrote this vault. Install the newest %1 to change it.").arg(controller.brandName)
+                        text: controller.readOnlyWhy
                     }
 
                     Status {

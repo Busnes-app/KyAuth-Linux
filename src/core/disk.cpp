@@ -1,15 +1,15 @@
 #include "disk.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSysInfo>
+#include <QRegularExpression>
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
+#include <optional>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -19,9 +19,11 @@ namespace {
 
 QByteArray folderOf(const QString &path) { return QFile::encodeName(QFileInfo(path).path()); }
 
-QByteArray unfinished(const QByteArray &path) { return path + ".kyauth-new"; }
-
 bool sameFile(const struct stat &a, const struct stat &b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino; }
+
+bool regularAndOurs(const struct stat &s) { return S_ISREG(s.st_mode) && s.st_uid == ::geteuid(); }
+
+bool isPlain(const struct stat &s) { return regularAndOurs(s) && s.st_nlink == 1; }
 
 bool gone(const QByteArray &path)
 {
@@ -30,15 +32,20 @@ bool gone(const QByteArray &path)
 }
 
 // 0, or why the disk did not confirm what changed in a folder. A new name or a removal is only certain then.
+int syncFolder(int fd)
+{
+    int error = ::fsync(fd) == 0 ? 0 : errno;
+    // Some file systems cannot sync a folder at all. That is no fault of the disk: ask for all of it.
+    if (error == EINVAL || error == ENOSYS || error == EOPNOTSUPP)
+        error = ::syncfs(fd) == 0 ? 0 : errno;
+    return error;
+}
 int syncFolder(const QByteArray &folder)
 {
     const int fd = ::open(folder.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0)
         return errno;
-    int error = ::fsync(fd) == 0 ? 0 : errno;
-    // Some file systems cannot sync a folder at all. That is no fault of the disk: ask for all of it.
-    if (error == EINVAL || error == ENOSYS || error == EOPNOTSUPP)
-        error = ::syncfs(fd) == 0 ? 0 : errno;
+    const int error = syncFolder(fd);
     ::close(fd);
     return error;
 }
@@ -54,6 +61,23 @@ bool writeAll(int fd, const QByteArray &bytes)
     return true;
 }
 
+// Up to `limit` bytes from the start, or nullopt when there are more or it cannot be read.
+std::optional<QByteArray> readAll(int fd, qint64 limit)
+{
+    QByteArray out;
+    char part[65536];
+    for (;;) {
+        const ssize_t n = ::pread(fd, part, sizeof part, out.size());
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 || out.size() + n > limit)
+            return std::nullopt;
+        if (n == 0)
+            return out;
+        out.append(part, int(n));
+    }
+}
+
 // 0 or errno. Puts `from` at `to`, which must not exist, in one step.
 int moveNew(const QByteArray &from, const QByteArray &to)
 {
@@ -65,27 +89,63 @@ int moveNew(const QByteArray &from, const QByteArray &to)
     return ::link(from.constData(), to.constData()) == 0 ? 0 : errno;
 }
 
-// Regular, this user's, and in the vault's format, of any version.
-bool isOwnVault(const QByteArray &path)
+constexpr int kForeign = -1;
+// 0 when nothing is there any more, errno, or kForeign for something this app did not make. `from` is an
+// unfinished file for `to`; both can be names of one file, when a process ended between link and unlink.
+int dropUnfinished(const QByteArray &from, const QByteArray &to)
 {
-    const int fd = ::open(path.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    struct stat s;
-    QFile f;
-    bool yes = ::fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_uid == ::geteuid()
-        && f.open(fd, QIODevice::ReadOnly);
-    if (yes) {
-        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-        yes = o.value(QStringLiteral("v")).toInt() >= 1 && o.value(QStringLiteral("kdf")).isObject()
-            && o.value(QStringLiteral("data")).isString();
-    }
-    f.close();
-    ::close(fd);
-    return yes;
+    struct stat s, t;
+    if (::lstat(from.constData(), &s) != 0)
+        return errno == ENOENT ? 0 : errno;
+    const bool second = s.st_nlink == 2 && ::lstat(to.constData(), &t) == 0 && sameFile(s, t);
+    if (!regularAndOurs(s) || (s.st_nlink != 1 && !second))
+        return kForeign;
+    const int error = ::unlink(from.constData()) == 0 ? 0 : errno;
+    return gone(from) ? 0 : error; // it can work and still say no
+}
+
+bool looksLikeVault(const QString &path)
+{
+    const QJsonObject o = QJsonDocument::fromJson(readFile(path, kVaultLimit, true).bytes).object();
+    return o.value(QStringLiteral("kdf")).isObject() && o.value(QStringLiteral("data")).isString();
+}
+
+// Nothing, or what QLockFile writes: process ID, program, host, and in most versions two more IDs.
+bool isLockText(const QByteArray &text)
+{
+    static const QRegularExpression form(QStringLiteral("\\A[0-9]{1,19}\\n[^\\n]*\\n[^\\n]*\\n([^\\n]*\\n){0,2}\\z"));
+    return text.isEmpty() || form.match(QString::fromUtf8(text)).hasMatch();
 }
 
 } // namespace
+
+QString unfinishedName(const QString &path)
+{
+    return path + QStringLiteral(".unfinished-07543aba-a831-4bc0-a040-4b44c635ddee");
+}
+
+Content readFile(const QString &path, qint64 limit, bool follow)
+{
+    const QByteArray name = QFile::encodeName(path);
+    Content c;
+    const int fd = ::open(name.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+    if (fd < 0) {
+        c.what = errno == ENOENT && gone(name) ? Content::Missing : Content::Refused;
+        return c;
+    }
+    struct stat s;
+    if (::fstat(fd, &s) == 0 && S_ISREG(s.st_mode)) {
+        c.own = s.st_uid == ::geteuid();
+        c.tooLarge = s.st_size > limit;
+        if (!c.tooLarge)
+            if (auto bytes = readAll(fd, limit)) {
+                c.what = Content::Fine;
+                c.bytes = *std::move(bytes);
+            }
+    }
+    ::close(fd);
+    return c;
+}
 
 // ---- One copy per folder --------------------------------------------------------------------
 
@@ -111,38 +171,47 @@ std::shared_ptr<Owner> Owner::of(const QString &folder)
     o->m_locks = true;
     o->m_state = o->lock("/owner.lock", &o->m_mine);
     if (o->m_state == Held)
-        o->m_state = o->lockReleased();
+        o->m_state = o->lock("/kyauth.lock", &o->m_released);
     return o;
-}
-
-Owner::State Owner::lockReleased()
-{
-    const State state = lock("/kyauth.lock", &m_released);
-    if (state != Held)
-        return state;
-    // What QLockFile writes, so that a released version need not wait 30 seconds after this process was killed.
-    const QByteArray says = QByteArray::number(QCoreApplication::applicationPid()) + '\n'
-        + QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget().section(QLatin1Char('/'), -1).toUtf8() + '\n'
-        + QSysInfo::machineHostName().toUtf8() + '\n' + QSysInfo::machineUniqueId() + '\n' + QSysInfo::bootUniqueId() + '\n';
-    if (::ftruncate(m_released, 0) != 0 || ::pwrite(m_released, says.constData(), size_t(says.size()), 0) < 0)
-        qWarning("The lock file could not be filled in.");
-    return Held;
 }
 
 Owner::State Owner::lock(const char *name, int *fd)
 {
     const QByteArray path = m_folder + name;
-    for (int tries = 0; tries < 100; ++tries) {
-        *fd = ::open(path.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (*fd < 0) {
-            m_error = errno;
-            return Failed;
-        }
-        if (::flock(*fd, LOCK_EX | LOCK_NB) != 0) {
-            m_error = errno; // no lock, for whatever reason, is no permission to go on
+    m_inTheWay.clear();
+    const auto refuse = [&](State state, int error) {
+        m_error = error;
+        if (*fd >= 0)
             ::close(*fd);
-            *fd = -1;
-            return m_error == EWOULDBLOCK ? Running : Failed;
+        *fd = -1;
+        return state;
+    };
+    for (int tries = 0; tries < 100; ++tries) {
+        // Open for writing only because a network file system wants that for a lock. Nothing is written.
+        *fd = ::open(path.constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (*fd < 0 && errno == ENOENT) {
+            *fd = ::open(path.constData(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (*fd < 0 && errno == EEXIST)
+                continue;
+            if (*fd < 0)
+                return refuse(Failed, errno);
+            // Empty and old is stale for a released version, so it can start at once if this process is killed.
+            const struct timespec old[2] = {{1, 0}, {1, 0}};
+            if (::futimens(*fd, old) != 0)
+                qWarning("The lock file's date could not be set.");
+        }
+        if (*fd < 0) {
+            if (errno == ELOOP || errno == EISDIR || errno == ENXIO || errno == EACCES) // a link, a folder, a socket, not ours
+                m_inTheWay = QFile::decodeName(path);
+            return refuse(Failed, errno);
+        }
+        if (::flock(*fd, LOCK_EX | LOCK_NB) != 0) // no lock, for whatever reason, is no permission to go on
+            return refuse(errno == EWOULDBLOCK ? Running : Failed, errno);
+        struct stat s;
+        const auto text = ::fstat(*fd, &s) == 0 && regularAndOurs(s) && s.st_nlink <= 1 ? readAll(*fd, 4096) : std::nullopt;
+        if (!text || !(fd == &m_released ? isLockText(*text) : text->isEmpty())) {
+            m_inTheWay = QFile::decodeName(path);
+            return refuse(Failed, 0);
         }
         if (same(path, *fd))
             return Held;
@@ -164,27 +233,18 @@ bool Owner::holds()
         return false;
     if (!m_locks)
         return true;
-    if (!same(m_folder + "/owner.lock", m_mine)) {
-        if (m_mine >= 0)
-            ::close(m_mine);
-        if (lock("/owner.lock", &m_mine) != Held)
-            return false;
-    }
-    if (!same(m_folder + "/kyauth.lock", m_released)) {
-        if (m_released >= 0)
-            ::close(m_released);
-        if (lockReleased() != Held)
-            return false;
-    }
-    return true;
+    const auto held = [this](const char *name, int *fd) {
+        if (same(m_folder + name, *fd))
+            return true;
+        if (*fd >= 0)
+            ::close(*fd);
+        return lock(name, fd) == Held;
+    };
+    return held("/owner.lock", &m_mine) && held("/kyauth.lock", &m_released);
 }
 
 Owner::~Owner()
 {
-    // As QLockFile does, so that a released version can start at once. Deleted while still locked, so it is
-    // nobody else's yet.
-    if (m_locks && same(m_folder, m_dir) && same(m_folder + "/kyauth.lock", m_released))
-        ::unlink((m_folder + "/kyauth.lock").constData());
     for (const int fd : {m_released, m_mine, m_dir})
         if (fd >= 0)
             ::close(fd);
@@ -194,21 +254,16 @@ Owner::~Owner()
 
 Result writeFile(const QString &path, const QByteArray &bytes, const Write &how)
 {
-    QByteArray to = QFile::encodeName(path);
-    const QFileInfo there(path);
-    if (how.expected && there.isSymLink()) {
-        to = QFile::encodeName(there.canonicalFilePath());
-        if (to.isEmpty())
-            return {Result::No, ENOENT};
-    }
+    const QString unfinished = unfinishedName(path);
+    const QByteArray to = QFile::encodeName(path), from = QFile::encodeName(unfinished);
     if (how.owner && !how.owner->holds()) // the unfinished file there may be another copy's
-        return {Result::NotOurs, 0};
-    const QByteArray from = unfinished(to);
-    ::unlink(from.constData()); // left by a process that ended half way
+        return {Result::NotOurs};
+    if (const int error = dropUnfinished(from, to)) // left by a process that ended half way
+        return error == kForeign ? Result{Result::InTheWay, 0, unfinished} : Result{Result::No, error};
     const int fd = ::open(from.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
         const Result no{Result::No, errno};
-        ::unlink(from.constData());
+        dropUnfinished(from, to);
         return no;
     }
     struct stat mine;
@@ -218,83 +273,109 @@ Result writeFile(const QString &path, const QByteArray &bytes, const Write &how)
     Result refused{Result::No, error};
     if (!error) {
         // Last, so that as little as possible can happen between a look and the change.
-        QFile now(QFile::decodeName(to));
+        const Content now = how.was ? readFile(path, how.was->size(), false) : Content{};
         if (how.owner && !how.owner->holds())
-            refused = {Result::NotOurs, 0};
-        else if (how.expected && (!now.open(QIODevice::ReadOnly) || now.readAll() != *how.expected))
-            refused = {Result::Changed, 0};
+            refused = {Result::NotOurs};
+        else if (how.was && now.what == Content::Refused && !now.tooLarge) // a link, a folder, another user's
+            refused = {Result::InTheWay, 0, path};
+        else if (how.was && !now.own && now.what == Content::Fine)
+            refused = {Result::InTheWay, 0, path};
+        else if (how.was && (now.what != Content::Fine || now.bytes != *how.was))
+            refused = {Result::Changed};
         else {
-            error = how.fresh ? moveNew(from, to) : ::rename(from.constData(), to.constData()) == 0 ? 0 : errno;
+            error = !how.was ? moveNew(from, to) : ::rename(from.constData(), to.constData()) == 0 ? 0 : errno;
             struct stat s;
             if (!error || (::lstat(to.constData(), &s) == 0 && sameFile(s, mine))) { // it can work and still say no
-                ::unlink(from.constData()); // there only when it got a second name
-                error = syncFolder(folderOf(QFile::decodeName(to)));
+                dropUnfinished(from, to); // there only when it got a second name
+                error = syncFolder(folderOf(path));
                 return {error ? Result::Unsure : Result::Yes, error};
             }
             refused = {error == EEXIST ? Result::Taken : Result::No, error};
         }
     }
-    ::unlink(from.constData());
+    dropUnfinished(from, to);
     return refused;
 }
 
-Removal removeEntry(const QString &path)
+namespace {
+// Removes one name in an open folder: `may` looks at what is there first.
+template <class May> Removal removeName(int dir, const QString &path, May may)
 {
-    const QByteArray entry = QFile::encodeName(path);
+    const QByteArray name = QFile::encodeName(QFileInfo(path).fileName());
+    struct stat s;
+    const auto there = [&] { return ::fstatat(dir, name.constData(), &s, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT; };
     Removal r;
-    if (::unlink(entry.constData()) != 0)
-        r.error = errno;
-    if (!gone(entry)) // it can work and still say no
-        return r;
-    r.error = syncFolder(folderOf(path));
+    if (there()) {
+        if (!may(s)) {
+            r.what = Result::InTheWay;
+            return r;
+        }
+        if (::unlinkat(dir, name.constData(), 0) != 0)
+            r.error = errno;
+        if (there()) // it can work and still say no
+            return r;
+    }
+    r.error = syncFolder(dir);
     r.what = r.error ? Result::Unsure : Result::Yes;
     return r;
 }
-
-Removal removeVault(const QString &path)
+// The folder that the owner holds, also if another one takes its place at the path from here on.
+int openFolder(const QString &path, const std::shared_ptr<Owner> &owner, Removal *r)
 {
-    // A link's target goes first: ending here leaves a link that says there was a vault.
-    const QFileInfo entry(path);
-    QString left;
-    int doubt = 0;
-    QStringList leftovers;
-    if (entry.isSymLink()) {
-        const QString target = entry.canonicalFilePath(); // "" when its storage is away
-        left = target.isEmpty() ? entry.symLinkTarget() : target;
-        if (!target.isEmpty() && isOwnVault(QFile::encodeName(target))) {
-            const Removal r = removeEntry(target);
-            if (r.what != Result::No)
-                left.clear();
-            doubt = r.what == Result::Unsure ? r.error : 0;
-            leftovers << QFile::decodeName(unfinished(QFile::encodeName(target)));
-        }
-    }
-    Removal r = removeEntry(path);
-    r.left = left;
-    if (r.what == Result::No)
+    const int dir = ::open(folderOf(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    r->error = dir < 0 ? errno : 0;
+    if (dir < 0 || !owner || owner->holds())
+        return dir;
+    r->what = Result::NotOurs;
+    ::close(dir);
+    return -1;
+}
+} // namespace
+
+Removal removePlain(const QString &path, const std::shared_ptr<Owner> &owner)
+{
+    Removal r;
+    const int dir = openFolder(path, owner, &r);
+    if (dir < 0)
         return r;
-    // Copies that a process ending half way left behind: this version's, and QSaveFile's six random letters.
-    // Any other name was chosen by a person, who hears of it.
-    const QDir folder = entry.dir();
-    for (const QString &name : folder.entryList({entry.fileName() + QStringLiteral("?*")}, QDir::Files | QDir::System | QDir::Hidden)) {
-        const QString end = name.mid(entry.fileName().size());
-        const bool random = end.size() == 7 && end.startsWith(QLatin1Char('.')) && end != end.toLower() && end != end.toUpper();
-        if (random || end == QLatin1String(".kyauth-new"))
-            leftovers << folder.filePath(name);
-        else if (r.left.isEmpty() && isOwnVault(QFile::encodeName(folder.filePath(name))))
-            r.left = folder.filePath(name);
+    r = removeName(dir, path, isPlain);
+    ::close(dir);
+    return r;
+}
+
+Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner)
+{
+    Removal r;
+    const int dir = openFolder(path, owner, &r);
+    if (dir < 0)
+        return r;
+    const QFileInfo entry(path);
+    QString target;
+    if (entry.isSymLink()) {
+        target = entry.canonicalFilePath(); // "" when its storage is away
+        if (target.isEmpty())
+            target = entry.symLinkTarget();
     }
-    for (const QString &name : leftovers) {
-        const Removal copy = removeEntry(name);
-        if (copy.what == Result::No)
-            r.left = name;
-        else if (!doubt)
-            doubt = copy.error;
+    // Kept open, to see whether it still has a name when this one is gone.
+    const int fd = target.isEmpty() ? ::open(QFile::encodeName(path).constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
+    r = removeName(dir, path, [](const struct stat &s) { return S_ISLNK(s.st_mode) || regularAndOurs(s); });
+    if (r) {
+        const Removal rest = removeName(dir, unfinishedName(path), isPlain); // still there: it is among the copies
+        if (rest.what == Result::Unsure) {
+            r.what = Result::Unsure;
+            r.error = rest.error;
+        }
+        r.target = target;
+        struct stat s;
+        r.otherName = fd >= 0 && ::fstat(fd, &s) == 0 && s.st_nlink > 0;
+        const QDir folder = entry.dir();
+        for (const QString &name : folder.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+            if (const QString file = folder.filePath(name); file != target && (name.contains(entry.fileName()) || looksLikeVault(file)))
+                r.copies << file;
     }
-    if (doubt && r.what == Result::Yes) {
-        r.what = Result::Unsure;
-        r.error = doubt;
-    }
+    if (fd >= 0)
+        ::close(fd);
+    ::close(dir);
     return r;
 }
 

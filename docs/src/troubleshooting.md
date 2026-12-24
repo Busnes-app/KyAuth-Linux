@@ -8,7 +8,10 @@
 - **Codes rejected:** check the phone's clock and the account's TOTP settings before deleting anything.
 - **"KyAuth is already open":** another copy is running, perhaps the version from before an update. Close it or restart the phone.
 - **"The phone's storage reports an error":** nothing was erased, and a passcode that was not checked was not counted. Restart the phone. If the message stays, copy the folder it names to another device: the storage may be failing.
-- **"Codes only: nothing can be changed":** a newer KyAuth wrote the vault. Install the newest version.
+- **"Codes only: nothing can be changed":** the text below it says why. Either a newer KyAuth wrote the vault: install the newest version. Or the vault is a link to a file somewhere else: put the file itself in the place of the link, with KyAuth closed.
+- **"This is something else, so it was left alone" or "not a file that KyAuth made":** a file, folder or link that KyAuth does not recognise is where it needs one of its own. KyAuth does not delete or change it. Close KyAuth, look at what it is, and move it to another folder if you want to keep it.
+- **"But not everything is gone":** KyAuth erases only its own file. The message says what may still hold your codes: the file a link led to, another name of the same file, or copies in KyAuth's folder. Delete what you do not need yourself. KyAuth does not search for copies and backups elsewhere.
+- **"The vault file is larger than 16 MB":** KyAuth never writes one that large, so the file is damaged or is something else. Nothing was changed. Put a backup of `vault.json` in its place, if you have one.
 - **"Unpairing not confirmed":** the phone stays paired until the server says that it removed it. Try again, or remove the phone in your KyIdentity account. "Remove from this phone only" gives up signing in with this phone, so make sure you have another way in.
 - **Forgotten passphrase:** stop guessing. Five consecutive wrong passcodes erase local data. Recover access through the enrolled services and KyIdentity.
 

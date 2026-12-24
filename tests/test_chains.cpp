@@ -178,7 +178,7 @@ private slots:
                 steps::spoil(at, steps::How(how));
                 t.act(c);
                 more = steps::reached();
-                const QByteArray name = steps::seen.value(at), before = steps::seen.value(at - 1);
+                const QByteArray name = steps::seen.value(at);
                 where = QByteArray::number(at) + ' ' + name + ": " + c.notice().toUtf8();
                 steps::healthy();
                 const QString said = c.notice();
@@ -201,10 +201,11 @@ private slots:
                 }
                 // A folder the disk did not confirm is said, not checked against, or written again. Only the old count
                 // may go without a word, once its vault is gone for certain.
-                const bool folder = more && (name == "open the folder" || before == "open the folder");
+                const bool folder = more && name.endsWith("the folder");
                 if (folder && !(erase && certain && !QFile::exists(dir.filePath(QStringLiteral("state.json")))))
                     QVERIFY2(!certain || c.m_stateUnsaved || said.contains(QStringLiteral("not checked"))
-                                 || said.contains(QStringLiteral("Could not")), where.constData());
+                                 || said.contains(QStringLiteral("Could not")) || said.contains(QStringLiteral("not everything is gone")),
+                             where.constData());
                 // A passcode is checked only when its attempt is on the disk for certain.
                 if (wrong && !said.contains(QStringLiteral("not checked")) && there)
                     QVERIFY2(failuresIn(dir.path()) == t.failures + 1, where.constData());

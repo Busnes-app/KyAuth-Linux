@@ -9,7 +9,6 @@
 #include <QDirIterator>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLockFile>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -219,14 +218,20 @@ private slots:
         QVERIFY(onTheBus());
     }
 
-    // KyAuth as people have it installed, and this one, in one folder. CMake's KYAUTH_RELEASED_APP names a
-    // program built from a release tag; see AGENTS.md.
+    // KyAuth as people have it installed, and this one, in one folder. CMake's KYAUTH_RELEASED_APPS names a
+    // folder with programs built from release tags, <tag>/kyauth; see AGENTS.md.
+    void besideAReleasedCopy_data()
+    {
+        QTest::addColumn<QString>("released");
+        for (const char *tag : {"v0.4.2", "v0.5.0"})
+            QTest::newRow(tag) << QStringLiteral(KYAUTH_RELEASED_APPS "/%1/kyauth").arg(QLatin1String(tag));
+    }
     void besideAReleasedCopy()
     {
-        const QString released = QStringLiteral(KYAUTH_RELEASED_APP);
-        if (released.isEmpty() || KY_BRAND_KROTRI)
-            QSKIP("needs a released KyAuth program and a KyAuth build");
-        QVERIFY(QFile::exists(released));
+        if (QByteArray(KYAUTH_RELEASED_APPS).isEmpty() || KY_BRAND_KROTRI)
+            QSKIP("needs the released KyAuth programs and a KyAuth build");
+        QFETCH(QString, released);
+        QVERIFY2(QFile::exists(released), qPrintable(released));
         const auto running = [](const char *said) { return QByteArray(said).contains("already running"); };
         const auto home = [this](QTemporaryDir &dir) { return putOldVault(dir.filePath(myFolder)); };
         const auto lock = [](QTemporaryDir &dir) { return dir.filePath(myFolder + QStringLiteral("/kyauth.lock")); };
@@ -235,11 +240,17 @@ private slots:
             return ::utimensat(AT_FDCWD, QFile::encodeName(lock(dir)).constData(), old, 0) == 0;
         };
         const auto refused = [&](App &second) { return QTest::qWaitFor([&] { return running(second.said.constData()); }, 15000); };
+        // It has the lock file that is there now open, which the other one refuses to do for long.
         const auto opens = [&](App &app, QTemporaryDir &dir) {
             return QTest::qWaitFor([&] {
-                qint64 pid = 0;
-                QString host, name;
-                return QLockFile(lock(dir)).getLockInfo(&pid, &host, &name) && pid == app.processId();
+                struct stat there, open;
+                if (::stat(QFile::encodeName(lock(dir)).constData(), &there) != 0)
+                    return false;
+                const QDir fds(QStringLiteral("/proc/%1/fd").arg(app.processId()));
+                for (const QString &fd : fds.entryList(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot))
+                    if (::stat(QFile::encodeName(fds.filePath(fd)).constData(), &open) == 0 && open.st_ino == there.st_ino && open.st_dev == there.st_dev)
+                        return true;
+                return false;
             }, 15000) && !app.waitForFinished(1500) && !running(app.said.constData());
         };
         for (const bool aged : {false, true}) {

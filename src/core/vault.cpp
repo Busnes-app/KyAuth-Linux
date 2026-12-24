@@ -1,9 +1,10 @@
 #include "vault.h"
+#include "form.h"
 #include "keepjson.h"
 
-#include <QFile>
 #include <QJsonDocument>
 #include <QSet>
+#include <cerrno>
 #include <utility>
 
 namespace ky {
@@ -34,11 +35,11 @@ struct Header {
 // Everything that can fail before a passcode is involved.
 std::optional<Header> readHeader(const QString &path)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
+    const Content c = readFile(path, kVaultLimit, true);
+    if (c.what != Content::Fine)
         return std::nullopt;
     Header h;
-    h.file = f.readAll();
+    h.file = c.bytes;
     const QJsonObject o = QJsonDocument::fromJson(h.file).object();
     const QJsonObject kdf = o.value(QStringLiteral("kdf")).toObject();
     if (o.value(QStringLiteral("v")).toInt() != 1 || kdf.value(QStringLiteral("alg")).toString() != QLatin1String("scrypt"))
@@ -146,10 +147,17 @@ bool Vault::unseal()
 
 bool Vault::readable(const QString &path) { return readHeader(path).has_value(); }
 
+bool Vault::tooLarge(const QString &path) { return readFile(path, kVaultLimit, true).tooLarge; }
+
 bool Vault::unchanged() const
 {
-    QFile f(m_path);
-    return f.open(QIODevice::ReadOnly) && f.readAll() == m_file;
+    const Content c = readFile(m_path, m_file.size(), true);
+    return c.what == Content::Fine && c.bytes == m_file;
+}
+
+bool Vault::known() const
+{
+    return fits(data, vaultForm()) && fits(QJsonDocument::fromJson(m_file).object(), vaultHeaderForm());
 }
 
 Result Vault::save(const std::shared_ptr<Owner> &owner)
@@ -165,11 +173,9 @@ Result Vault::save(const std::shared_ptr<Owner> &owner)
                                                  {QStringLiteral("salt"), QString::fromLatin1(m_salt.toBase64())}}}};
     o.insert(QStringLiteral("data"), QString::fromLatin1(aesGcmSeal(m_key, kAad, plain).toBase64()));
     const QByteArray file = keepJson(o, m_file);
-    Write how;
-    how.owner = owner;
-    how.fresh = m_file.isEmpty();
-    how.expected = how.fresh ? nullptr : &m_file;
-    const Result result = writeFile(m_path, file, how);
+    // Never write what the next start would refuse to read.
+    const Result result = file.size() > kVaultLimit ? Result{Result::No, EFBIG}
+                                                    : writeFile(m_path, file, {owner, m_file.isEmpty() ? nullptr : &m_file});
     if (result) {
         m_file = file;
         m_plain.swap(plain);

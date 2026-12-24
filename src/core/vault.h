@@ -35,6 +35,9 @@ public:
     bool unseal();
     // The file, its format and its KDF header are usable: checked before an attempt is counted.
     static bool readable(const QString &path);
+    static bool tooLarge(const QString &path); // more than kVaultLimit: not read at all
+    // Every part of the file and of `data` has the form this version writes. If not, nothing may be changed.
+    bool known() const;
 
     QJsonObject data;
     // Refused when the file is not the one that was opened or saved last. Everything in it that `data` leaves

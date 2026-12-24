@@ -62,17 +62,30 @@
   It holds two files with the kernel's lock: `kyauth.lock`, for released versions, and `owner.lock`, which they do
   not know. Released versions use `QLockFile`. It respects the kernel's lock on its file even when the file looks
   stale, but as it quits it deletes the file by name, whoever holds it by then; `Owner::holds` takes it again.
+  A lock file is created with `O_EXCL` and never written, cut or deleted: it can be another name of any file. One
+  that is there is used only if, on the open and locked descriptor, it is a regular file of this user with one name
+  and holds what a lock file holds (nothing, or `QLockFile`'s form for `kyauth.lock`).
   Any lock that fails refuses, and the window says why (state `blocked`). Lock files, never the folder: Ubuntu
   Touch's AppArmor rules allow no lock on the folder itself.
-- Every write goes through `writeFile` and has three outcomes, `No`, `Yes` and `Unsure` (in place, but the disk did
-  not confirm it). Never call `Unsure` saved without saying so, and never undo it in memory. Just before the
-  file is put in place it checks the owner and, for the vault, that the file still holds what was read. A new vault
-  is put in place with `RENAME_NOREPLACE` (or `link`), never over anything.
+- **This app deletes, cuts and replaces only what it made.** Anything else in its way stays and is named to the
+  person (`Result::InTheWay`). Never decide by a file's name ending. A half-written file has one name,
+  `unfinishedName`, that no person and no other program makes; use it for every new one.
+- Every write goes through `writeFile` and is in the end `Yes`, `Unsure` (in place, but the disk did
+  not confirm it), or refused with nothing changed. Never call `Unsure` saved without saying so, and never undo it in memory. Just before the
+  file is put in place it checks the owner, and that the file there is a regular one of this user that still holds
+  what was read. A new file is put in place with `RENAME_NOREPLACE` (or `link`). A link is not followed or replaced.
+  Between that check and the rename is a moment in which another program's change can still be lost. If the file has
+  another hard link, that name keeps the old content.
+- `readFile` has a limit, `kVaultLimit` and `kStateLimit`; nothing larger is read, touched or written.
 - A vault change goes through `saveVault(before)`, which restores the in-memory data if nothing was written.
-  `keepJson` keeps the bytes of everything a change leaves alone. A vault with a part whose form is not known
-  (`knownShape`) is read-only; so is every server request that would need a change here.
-- An erase removes our entry, and what a link leads to only if it is this user's regular file in the vault's
-  format; anything else that may hold codes is named to the person. The vault goes first; if that fails, the count
+  `keepJson` keeps the bytes of everything a change leaves alone. `src/core/form.cpp` holds the whole form of the vault, the file around it and `state.json`.
+  A vault with a member more, one less or one of another type, at any depth, is read-only, and so is every server
+  request that would need a change here. A new member goes into that form in the same change. An unknown member of
+  `state.json` makes the vault read-only too, but the count of wrong passcodes is still written, with that member
+  kept. A `state.json` that cannot be read as one refuses every unlock. A vault that is a link is read-only.
+- An erase removes only the entry `vault.json` in our folder, a link or this user's regular file, then our own
+  half-written file and `state.json`. What a link leads to, another name of the file, and files in the folder that are
+  named after the vault or have its format stay, and the person is told so. The vault goes first; if that fails, the count
   of wrong passcodes stays. An opened vault with nothing readable inside stays locked.
 - `tests/test_chains.cpp` stops every chain at every disk step. A new chain, or a new disk call in
   `src/core/disk.cpp`, gets a row there or a `--wrap` in `CMakeLists.txt`.
@@ -98,7 +111,9 @@
   `cmake/brand.cmake`; never write an ID anywhere else. Krotri Auth never reads, moves or imports
   KyAuth's data. Its ID is `com.krotri.auth` (owner, 2026-12-23), click `auth.krotri`, permanent from its first release.
   `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release). It reads the
-  finished file: `KY-APP-IDENTITY{…}` in the program (`src/app/main.cpp`), IDs, names and every permission.
+  finished file: IDs, names, every permission, and `KY-APP-IDENTITY{…}` (`src/app/main.cpp`) from exactly the file that
+  the launcher, the bus service and the metadata start. That must be an ELF program, and the mark in any other file
+  is a fault.
   What a package exports must be exactly the launcher, bus service, shop entry and icons this source makes, byte for
   byte and without links. A new exported file needs a line in the check.
   A new permission needs a change in the manifest only. It also refuses
@@ -120,7 +135,8 @@
 - Look (`src/app/theme.cpp`, ky-ui 0.22.0): six light/dark pairs per brand (Heather for krotri or
   Busnes for ky, then Matter, Keystone, Forest, Damson, Nord), the brand's own by default, plus
   System (default), Light or Dark. The choice lives in `theme.ini` in the config dir, never in
-  `vault.json` or `state.json`, and survives an erase. A stored half becomes its pair with that half
+  `vault.json` or `state.json`, and survives an erase. `Theme` reads and writes
+  it itself: `QSettings` would follow a link and delete any old file at its lock's name. A stored half becomes its pair with that half
   forced; the other brand's own pair or half becomes this one's and keeps its mode; anything retired
   (Ocean, Ky) or unknown becomes the default following the system. System dark comes from Qt >= 6.5,
   else the XDG portal's `color-scheme` (async, colour only), or Lomiri's `theme.ini` on Ubuntu Touch. Danger,

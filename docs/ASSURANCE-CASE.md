@@ -111,7 +111,9 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 | Secrets at rest | AES-256-GCM under a scrypt key (N=2^17, r=8, p=1), random 16-byte salt, fixed associated data, file mode 0600, atomic write | `src/core/vault.cpp`, `src/core/crypto.cpp` (`scrypt`, `aesGcmSeal`) |
 | Tampered vault demanding huge work | scrypt parameters bounded on open (N ≤ 2^18 and a power of two, N < 2^(16r), r ≤ 8, p = 1, 16-byte salt) | `readHeader` (`src/core/vault.cpp`), used by `Vault::readable` and `Vault::derive` |
 | Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An attempt the disk did not confirm, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
-| A vault lost to another copy, a newer format or a crash | One owner per folder; no write over a changed or unknown vault; a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `knownShape`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
+| A vault lost to another copy, a newer format or a crash | One owner per folder; no write to a vault with a part this version does not know, or to one that no longer holds what was read (see the residual risk); a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `Vault::known`, `src/core/form.cpp`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
+| Somebody else's file at a name this app uses (a link, a hard link, a folder) | Lock files are never written or deleted; a link is never written through; an erase removes only the entry in the app's folder and names what is left; half-written files have a name of their own | `Owner::lock`, `writeFile`, `removeVault`, `removePlain`, `Theme::save`; `tests/test_disk.cpp`, `tests/test_controller.cpp` |
+| A huge file in place of the vault | More than 16 MB is not read | `readFile`, `kVaultLimit`; `sizes` in `tests/test_controller.cpp` |
 | Weak passcodes | At least 6 characters; common and sequential PINs refused | `passcodeProblem` |
 | Undersized TOTP keys | Import and generation require 10 decoded bytes (80 bits) for SHA1/SHA256/SHA512; keys under 16 bytes show a "Short key" warning. Storage validation retains older records under 80 bits, while the account screen shows provider re-enrolment guidance and copying is refused without changing the clipboard | `src/core/totp.cpp` (`parseOtpauth`, `totpCode`, `TotpEntry::fromJson`), `Controller::accounts` / `copyCode`, `qml/Main.qml`; `tests/test_totp.cpp`, `tests/test_controller.cpp` |
 | Plaintext or forged push | RFC 8291 decryption only; one record; the padding delimiter is checked | `webPushDecrypt` |
@@ -141,8 +143,10 @@ affected by SHA-1's collision weakness.
 - **After "Remove from this phone only",** the server can still make the phone ring until the device is removed
   there. The app shows and answers nothing of it.
 - **A copy of a released version that was open already** and lost its lock file works beside this one. This one
-  never writes over a vault that changed since it was read; the released one does not look. Between that look and
-  the write there is a moment in which a change could still be lost.
+  compares the vault with what it read just before it writes; the released one does not look. Between that look and
+  the write there is a moment in which a change, or a file put there just then, could still be lost.
+- **An erase leaves copies.** Backups, other names of the vault file and what a link led to stay, with the codes in
+  them. The app names what it finds in its own folder and where a link led; it does not search the phone.
 - **A failing disk.** When the storage does not confirm a write, the app says so. It cannot make it hold.
 - **The device is graded `none`.** There is no hardware attestation, so it cannot be used for
   MFA-grade device sign-on.

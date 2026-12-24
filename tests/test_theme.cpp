@@ -2,6 +2,7 @@
 
 #include "brand.h"
 
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -257,6 +258,36 @@ private slots:
         QCOMPARE(removed.pair(), ownPair);
         QCOMPARE(removed.mode(), QStringLiteral("system"));
         QCOMPARE(QSettings(file, QSettings::IniFormat).value(QStringLiteral("mode")).toString(), QStringLiteral("system"));
+    }
+
+    // Only the two lines of the choice change, and nothing else beside or in the file does.
+    void theFileKeepsWhatIsNotOurs()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("theme.ini")), lock = file + QStringLiteral(".lock");
+        const auto put = [](const QString &path, const QByteArray &text) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size() && f.setFileTime(QDateTime::currentDateTime().addDays(-1), QFileDevice::FileModificationTime);
+        };
+        const auto bytes = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("none");
+        };
+        const QByteArray pair = ownPair.toUtf8();
+        QVERIFY(put(lock, "somebody's"));
+        for (const auto &t : {std::make_pair(QByteArray(), QByteArray("[General]\npair=@\nmode=dark\n")),
+                              std::make_pair(QByteArray("[General]\nlater=1\nmode=light\npair=nord-pair\n\n[More]\nmode=7\n"),
+                                             QByteArray("[General]\npair=@\nmode=dark\nlater=1\n\n[More]\nmode=7\n"))}) {
+            QVERIFY(put(file, t.first));
+            Theme theme(file);
+            theme.setPair(ownPair);
+            theme.setMode(QStringLiteral("dark"));
+            QCOMPARE(bytes(file), QByteArray(t.second).replace("@", pair));
+            QCOMPARE(QSettings(file, QSettings::IniFormat).status(), QSettings::NoError);
+            QCOMPARE(Theme(file).mode(), QStringLiteral("dark"));
+        }
+        QCOMPARE(bytes(lock), QByteArray("somebody's"));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files), (QStringList{QStringLiteral("theme.ini"), QStringLiteral("theme.ini.lock")}));
     }
 
     void choiceFollowsSystemAndPersists()

@@ -89,7 +89,7 @@ have no scanner, because QZXing's camera filter is Qt 5 only.
   hardware. Here, anyone who copies the file can try passcodes offline at scrypt speed, so a
   6-digit PIN falls in about 6 hours on a 20-core desktop (measured: 0.46 s per guess per
   core). **Use a passphrase.**
-- Five wrong passcodes in a row erase KyAuth's data. Waits of 5 s, 30 s and 300 s come before
+- Five wrong passcodes in a row erase KyAuth's own files, not copies or backups you made. Waits of 5 s, 30 s and 300 s come before
   the 3rd, 4th and 5th tries.
 - KyIdentity grades the device `none`, because there is no hardware attestation. Push MFA is
   unaffected, but this device cannot be used for MFA-grade device sign-on.

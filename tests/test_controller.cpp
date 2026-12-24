@@ -12,6 +12,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QtTest>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -46,6 +47,39 @@ protected:
         requests.append({verb, url, body, QJsonDocument::fromJson(body).object(), pairingProof, std::move(done)});
     }
 };
+
+// Every place in a value: the value with a member more, with one missing and with one of another type.
+void spoilEverywhere(const QJsonValue &v, const QString &at, const std::function<void(const QString &, const QJsonValue &)> &use)
+{
+    const QJsonValue other = v.isObject() || v.isArray() ? QJsonValue(7) : QJsonValue(QJsonObject{{QStringLiteral("x"), 1}});
+    use(at + QStringLiteral(" of another type"), other);
+    if (v.isArray()) {
+        const QJsonArray list = v.toArray();
+        for (int i = 0; i < list.size(); ++i)
+            spoilEverywhere(list.at(i), at + QStringLiteral("[]"), [&](const QString &what, const QJsonValue &spoilt) {
+                QJsonArray changed = list;
+                changed[i] = spoilt;
+                use(what, changed);
+            });
+        return;
+    }
+    if (!v.isObject())
+        return;
+    const QJsonObject o = v.toObject();
+    QJsonObject more = o;
+    more.insert(QStringLiteral("later"), QStringLiteral("x"));
+    use(at + QStringLiteral(" with a member more"), more);
+    for (const QString &name : o.keys()) {
+        QJsonObject less = o;
+        less.remove(name);
+        use(at + QLatin1Char('.') + name + QStringLiteral(" missing"), less);
+        spoilEverywhere(o.value(name), at + QLatin1Char('.') + name, [&](const QString &what, const QJsonValue &spoilt) {
+            QJsonObject changed = o;
+            changed.insert(name, spoilt);
+            use(what, changed);
+        });
+    }
+}
 
 class TestController : public QObject {
     Q_OBJECT
@@ -168,6 +202,14 @@ class TestController : public QObject {
     {
         QFile f(path);
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+
+    // Somebody else writes a file, whatever is there.
+    static bool put(const QString &path, const QByteArray &text)
+    {
+        QFile::remove(path);
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
     }
 
     static bool readOnly(const QString &dir, bool on)
@@ -493,7 +535,7 @@ private slots:
         const QString vault = dir.filePath(QStringLiteral("vault.json"));
         c.eraseUnreadable(); // readable: refused
         QVERIFY(QFile::exists(vault));
-        QVERIFY(writeFile(vault, "{\"v\":2}")); // written by a newer KyAuth
+        QVERIFY(put(vault, "{\"v\":2}")); // written by a newer KyAuth
         c.unlock(pass);
         QTRY_VERIFY(!c.busy());
         QVERIFY(c.vaultUnreadable());
@@ -556,7 +598,7 @@ private slots:
         // It appears after the first look, while the new key is being made, with a count of its own.
         QTemporaryDir late;
         const QString there = late.filePath(QStringLiteral("vault.json"));
-        QVERIFY(writeFile(late.filePath(QStringLiteral("state.json")), "{\"failures\":3}"));
+        QVERIFY(put(late.filePath(QStringLiteral("state.json")), "{\"failures\":3}"));
         FakeController d(late.path(), fast);
         d.createPasscode(QStringLiteral("another one"), QStringLiteral("another one"));
         QVERIFY(d.busy());
@@ -604,71 +646,192 @@ private slots:
         QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Mine?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
 
         c.lock();
-        QVERIFY(writeFile(state, "{\"failures\":3,\"later\":[1.50]}"));
+        QVERIFY(put(state, "{\"failures\":3,\"later\":[1.50]}"));
         c.unlock(QStringLiteral("999999x"));
         QTRY_VERIFY(!c.busy());
         QCOMPARE(c.attemptsLeft(), 1);
+        QVERIFY(!c.readOnly());
         QVERIFY(bytes(state).contains("\"later\":[1.50]")); // and what this version does not know stays
     }
 
-    // A vault with parts this version does not know shows its codes and is not changed in any way.
+    // A vault with any part this version does not know is not changed in any way, wherever in it that part is. The
+    // places come from a real vault, so a new member of the format is covered without a line here.
     void aNewerVaultIsReadOnly_data()
     {
-        QTest::addColumn<QString>("part");
-        QTest::addColumn<QJsonValue>("value");
-        QTest::addColumn<bool>("codes");
-        const QJsonObject strange{{QStringLiteral("x"), 1}};
-        QTest::newRow("accounts by name") << QStringLiteral("totp") << QJsonValue(strange) << false;
-        QTest::newRow("no accounts") << QStringLiteral("totp") << QJsonValue(QJsonValue::Undefined) << false;
-        QTest::newRow("push key") << QStringLiteral("pushKey") << QJsonValue(QStringLiteral("x")) << true;
-        QTest::newRow("push secret") << QStringLiteral("pushAuth") << QJsonValue(strange) << true;
-        QTest::newRow("device") << QStringLiteral("deviceIdentifier") << QJsonValue(7) << true;
-        QTest::newRow("pairings") << QStringLiteral("pairing") << QJsonValue(QJsonArray{strange}) << true;
-        QTest::newRow("pairing") << QStringLiteral("pairing") << QJsonValue(strange) << true;
+        QTest::addColumn<bool>("hybrid");
+        QTest::newRow("P-256 key") << false;
+        QTest::newRow("hybrid key") << true;
     }
     void aNewerVaultIsReadOnly()
     {
-        QFETCH(QString, part);
-        QFETCH(QJsonValue, value);
-        QFETCH(bool, codes);
+        QFETCH(bool, hybrid);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("vault.json")), state = dir.filePath(QStringLiteral("state.json"));
+        FakeController c(dir.path(), ScryptParams{2, 8, 1}); // a hundred times
+        setUp(c);
+        QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Bank?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
+        pair(c);
+        if (hybrid) {
+            QJsonObject p = c.m_vault->data.value(QStringLiteral("pairing")).toObject();
+            p.insert(QStringLiteral("key"), QJsonObject{{QStringLiteral("alg"), QStringLiteral("mldsa65+ed25519")}, {QStringLiteral("mldsaSeed"), QStringLiteral("AA==")},
+                                                        {QStringLiteral("edSeed"), QStringLiteral("AA==")}, {QStringLiteral("pub"), QStringLiteral("AA==")}});
+            c.m_vault->data.insert(QStringLiteral("pairing"), p);
+            QVERIFY(c.m_vault->save());
+        }
+        const QJsonObject good = c.m_vault->data;
+        const QByteArray goodFile = bytes(path), goodState = bytes(state);
+        const auto reopen = [&] {
+            c.lock();
+            c.m_latestToken = QStringLiteral("https://push.example.net/up1");
+            c.unlock(pass);
+            return QTest::qWaitFor([&] { return !c.busy(); }, 5000);
+        };
+        const auto refused = [&] {
+            const bool said = c.notice().contains(QStringLiteral("A newer version"));
+            c.clearNotice();
+            return said && c.requests.isEmpty(); // and no server hears of a change that cannot be kept
+        };
+        const auto nothingChanges = [&](const QString &what) {
+            const QByteArray name = what.toUtf8(), before = bytes(path);
+            QVERIFY2(c.state() == QLatin1String("unlocked"), (name + ": " + c.notice().toUtf8()).constData());
+            QVERIFY2(c.readOnly(), name.constData());
+            QVERIFY2(!c.addAccount(QStringLiteral("otpauth://totp/Mail?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")) && refused(), name.constData());
+            if (!c.accounts().isEmpty()) {
+                c.removeAccount(c.accounts().at(0).toMap().value(QStringLiteral("id")).toString());
+                QVERIFY2(refused(), name.constData());
+            }
+            c.pair(pairingCode(server));
+            QVERIFY2(refused(), name.constData());
+            c.unpair();
+            QVERIFY2(refused(), name.constData());
+            c.ubuntuPushToken(QStringLiteral("https://push.example.net/up2"));
+            QVERIFY2(c.requests.isEmpty(), name.constData());
+            QVERIFY2(bytes(path) == before, name.constData());
+        };
+        int places = 0;
+        // The pairing and its push address may be missing: that is this version's own form.
+        const QStringList fine{QStringLiteral("vault.pairing missing"), QStringLiteral("vault.pairing.push missing")};
+        spoilEverywhere(good, QStringLiteral("vault"), [&](const QString &what, const QJsonValue &spoilt) {
+            if (!spoilt.isObject() || QTest::currentTestFailed())
+                return;
+            QVERIFY(put(path, goodFile) && put(state, goodState) && reopen());
+            QVERIFY(!c.readOnly());
+            c.m_vault->data = spoilt.toObject();
+            QVERIFY(c.m_vault->save());
+            QVERIFY(reopen());
+            if (fine.contains(what)) {
+                QVERIFY2(!c.readOnly(), qPrintable(what));
+                c.requests.clear();
+                return;
+            }
+            nothingChanges(what);
+            ++places;
+        });
+        QVERIFY2(places > 50, QByteArray::number(places).constData());
+        // The file around it: a member more anywhere. Another type or a missing one is unreadable already.
+        spoilEverywhere(QJsonDocument::fromJson(goodFile).object(), QStringLiteral("file"), [&](const QString &what, const QJsonValue &spoilt) {
+            if (!what.endsWith(QLatin1String("more")) || QTest::currentTestFailed())
+                return;
+            QVERIFY(put(path, QJsonDocument(spoilt.toObject()).toJson()) && put(state, goodState) && reopen());
+            nothingChanges(what);
+            ++places;
+        });
+        // state.json: the count has to be written, so what is not known is kept, and nothing else is changed.
+        QVERIFY(put(path, goodFile));
+        spoilEverywhere(QJsonDocument::fromJson(goodState).object(), QStringLiteral("state"), [&](const QString &what, const QJsonValue &spoilt) {
+            if (QTest::currentTestFailed())
+                return;
+            const QByteArray text = spoilt.isObject() ? QJsonDocument(spoilt.toObject()).toJson() : QByteArray("7");
+            QVERIFY(put(state, text) && reopen());
+            if (what.endsWith(QLatin1String("type"))) { // it cannot count here: no passcode is checked
+                QVERIFY2(c.state() == QLatin1String("locked") && c.notice().contains(state), qPrintable(what + c.notice()));
+                QVERIFY2(bytes(state) == text, qPrintable(what));
+            } else if (what.endsWith(QLatin1String("more"))) {
+                nothingChanges(what);
+                QCOMPARE(QJsonDocument::fromJson(bytes(state)).object().value(QStringLiteral("later")).toString(), QStringLiteral("x"));
+            } else {
+                QVERIFY2(c.state() == QLatin1String("unlocked") && !c.readOnly(), qPrintable(what));
+            }
+            ++places;
+        });
+        QVERIFY2(places > 65, QByteArray::number(places).constData());
+    }
+
+    // A vault that is a link shows its codes, and the file it leads to is never changed or erased.
+    void aLinkedVaultIsReadOnly()
+    {
+        QTemporaryDir other;
+        const QString real = other.filePath(QStringLiteral("real.json"));
         ConnectPage p(*this);
+        const QString vault = p.dir.filePath(QStringLiteral("vault.json"));
         QVERIFY(p.c.addAccount(QStringLiteral("otpauth://totp/Bank?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
-        pair(p.c);
-        QVERIFY(!p.c.readOnly());
-        if (value.isUndefined())
-            p.c.m_vault->data.remove(part);
-        else
-            p.c.m_vault->data.insert(part, value);
-        QVERIFY(p.c.m_vault->save());
-        const QByteArray before = bytes(p.dir.filePath(QStringLiteral("vault.json")));
         p.c.lock();
+        QVERIFY(QFile::rename(vault, real) && QFile::link(real, vault));
+        const QByteArray before = bytes(real);
         p.c.unlock(pass);
         QTRY_COMPARE(p.c.state(), QStringLiteral("unlocked"));
-        QVERIFY(p.c.readOnly());
-        QCOMPARE(p.c.accounts().size(), codes ? 1 : 0);
+        QCOMPARE(p.c.accounts().size(), 1);
         QTRY_VERIFY(item(p.window, "readOnly"));
         if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR")) {
+            p.window->setProperty("page", QStringLiteral("vault"));
             QTest::qWait(100);
-            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/read-only.png"));
+            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/linked.png"));
         }
-        const auto refused = [&p] {
-            const bool said = p.c.notice().contains(QStringLiteral("A newer version"));
-            p.c.clearNotice();
-            return said && p.c.requests.isEmpty(); // and no server hears of a change that cannot be kept
-        };
         QVERIFY(!p.c.addAccount(QStringLiteral("otpauth://totp/Mail?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
-        QVERIFY(refused());
-        if (codes) {
-            p.c.removeAccount(p.c.accounts().at(0).toMap().value(QStringLiteral("id")).toString());
-            QVERIFY(refused());
+        QVERIFY2(p.c.notice().contains(real), qPrintable(p.c.notice()));
+        p.c.lock();
+        p.c.m_failures = kWipeAfterFailures - 1;
+        p.c.unlock(QStringLiteral("999999x"));
+        QTRY_VERIFY(!p.c.busy());
+        QCOMPARE(p.c.state(), QStringLiteral("setup"));
+        QVERIFY(!QFileInfo(vault).isSymLink());
+        QCOMPARE(bytes(real), before);
+        QVERIFY2(p.c.notice().contains(QStringLiteral("not everything is gone")) && p.c.notice().contains(QFileInfo(real).canonicalFilePath()),
+                 qPrintable(p.c.notice()));
+        if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR")) {
+            QTest::qWait(100);
+            p.window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/erased-linked.png"));
         }
-        p.c.pair(pairingCode(server));
-        QVERIFY(refused());
-        p.c.unpair();
-        QVERIFY(refused());
-        p.c.ubuntuPushToken(QStringLiteral("https://push.example.net/up2"));
-        QVERIFY(p.c.requests.isEmpty());
-        QCOMPARE(bytes(p.dir.filePath(QStringLiteral("vault.json"))), before);
+    }
+
+    // What is at the name of state.json or theme.ini and was not made by this app stays, and is named.
+    void whatIsInTheWayOfAFileStays()
+    {
+        for (const char *thing : {"link", "hard link", "folder", "text"}) {
+            QTemporaryDir dir, other;
+            const QString state = dir.filePath(QStringLiteral("state.json")), ini = dir.filePath(QStringLiteral("theme.ini")),
+                          theirs = other.filePath(QStringLiteral("vault.json"));
+            FakeController c(dir.path(), fast);
+            setUp(c);
+            c.lock();
+            const QByteArray what = thing, vault = bytes(dir.filePath(QStringLiteral("vault.json")));
+            QVERIFY(put(theirs, vault));
+            for (const QString &path : {state, ini}) {
+                QFile::remove(path);
+                QVERIFY(what == "folder" ? QDir().mkpath(path) : what == "text" ? put(path, "Dear [Alice") : what == "link" ? QFile::link(theirs, path)
+                        : ::link(QFile::encodeName(theirs).constData(), QFile::encodeName(path).constData()) == 0);
+            }
+            const QByteArray stateBefore = bytes(state), iniBefore = bytes(ini);
+            c.unlock(pass);
+            QVERIFY(!c.busy()); // at once: no passcode is even looked at
+            QCOMPARE(c.state(), QStringLiteral("locked"));
+            QVERIFY2(c.notice().contains(QStringLiteral("not checked")) && c.notice().contains(state), qPrintable(c.notice()));
+            QCOMPARE(c.saveState().what, Result::InTheWay);
+            Theme theme(ini);
+            connect(&theme, &Theme::notSaved, &c, &Controller::lookNotSaved);
+            theme.setMode(QStringLiteral("dark"));
+            QCOMPARE(theme.mode(), QStringLiteral("dark"));
+            QVERIFY2(c.notice().contains(ini), qPrintable(c.notice()));
+            QCOMPARE(bytes(state), stateBefore);
+            QCOMPARE(bytes(ini), iniBefore);
+            QCOMPARE(bytes(theirs), vault);
+            QCOMPARE(QFileInfo(state).isSymLink(), what == "link");
+            QCOMPARE(QFileInfo(ini).isSymLink(), what == "link");
+            // Out of the way: it goes on where it was.
+            QVERIFY(what == "folder" ? QDir().rmdir(state) : QFile::remove(state));
+            c.unlock(pass);
+            QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
+        }
     }
 
     // Removing one account removes that one. Its ID may be there twice, also in an entry that cannot be read.
@@ -683,7 +846,9 @@ private slots:
             return o;
         };
         const QJsonObject first = entry("First", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), second = entry("Second", "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"),
-                          strange{{QStringLiteral("id"), QStringLiteral("same")}, {QStringLiteral("kind"), QStringLiteral("hotp")}};
+                          strange{{QStringLiteral("id"), QStringLiteral("same")}, {QStringLiteral("title"), QString()}, {QStringLiteral("issuer"), QString()},
+                                  {QStringLiteral("secret"), QStringLiteral("AAAA")}, {QStringLiteral("algorithm"), QStringLiteral("SHA3-256")},
+                                  {QStringLiteral("digits"), 6}, {QStringLiteral("period"), 30}};
         c.m_vault->data.insert(QStringLiteral("totp"), QJsonArray{strange, first, second});
         QVERIFY(c.m_vault->save());
         QCOMPARE(c.accounts().size(), 2);
@@ -747,7 +912,7 @@ private slots:
         setUp(c);
         pair(c);
         QVERIFY(QDir().rename(path, home.filePath(QStringLiteral("moved"))) && QDir().mkpath(path));
-        QVERIFY(writeFile(vault, "the other copy's"));
+        QVERIFY(put(vault, "the other copy's"));
         QVERIFY(!c.addAccount(QStringLiteral("otpauth://totp/Bank:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
         QVERIFY2(c.notice().contains(QStringLiteral("was replaced")), qPrintable(c.notice()));
         QCOMPARE(c.accounts().size(), 0);
@@ -801,8 +966,12 @@ private slots:
         QVERIFY(!item(window, "unreadableAccounts"));
         const QJsonArray strange{QJsonObject{{QStringLiteral("id"), QStringLiteral("x")}, {QStringLiteral("kind"), QStringLiteral("hotp")}},
                                  QStringLiteral("not even an object")};
-        c.m_vault->data.insert(QStringLiteral("totp"), strange);
-        QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Bank:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
+        const QJsonObject mine = parseOtpauth(QStringLiteral("otpauth://totp/Bank:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"))->toJson();
+        c.m_vault->data.insert(QStringLiteral("totp"), QJsonArray{strange.at(0), strange.at(1), mine});
+        QVERIFY(c.m_vault->save());
+        c.lock();
+        c.unlock(pass);
+        QTRY_COMPARE(c.state(), QStringLiteral("unlocked"));
         QCOMPARE(c.accounts().size(), 1);
         QCOMPARE(c.unreadableAccounts(), 2);
         QTRY_VERIFY(item(window, "unreadableAccounts"));
@@ -816,7 +985,7 @@ private slots:
         c.removeAccount(c.accounts().first().toMap().value(QStringLiteral("id")).toString());
         const auto stored = Vault::open(dir.filePath(QStringLiteral("vault.json")), pass);
         QVERIFY(stored);
-        QCOMPARE(stored->data.value(QStringLiteral("totp")).toArray(), strange);
+        QCOMPARE(stored->data.value(QStringLiteral("totp")).toArray(), (QJsonArray{strange.at(0), strange.at(1), mine}));
         c.lock();
         QCOMPARE(c.unreadableAccounts(), 0);
     }
@@ -857,7 +1026,7 @@ private slots:
     void newVaultStartsWithEveryAttempt()
     {
         QTemporaryDir dir;
-        QVERIFY(writeFile(dir.filePath(QStringLiteral("state.json")),
+        QVERIFY(put(dir.filePath(QStringLiteral("state.json")),
                                 QJsonDocument(QJsonObject{{QStringLiteral("failures"), 4},
                                                           {QStringLiteral("lastFailureMs"),
                                                            double(QDateTime::currentMSecsSinceEpoch())}}).toJson()));
@@ -2087,6 +2256,65 @@ private slots:
         const QByteArray signedText = QByteArray("kyidentity-push-v2|https://id.example.com|u1|d1|c-p256|login|")
                                     + QByteArray::number(b.m_challenge->expiresAtMs) + "|approve|12";
         QVERIFY(verifyDer(spki, signedText, b64(resp.body.value(QStringLiteral("signature")))));
+    }
+
+    // Last: it leaves much freed memory in this process. 1,000 accounts open and save, and a file above the limit is not read, not counted and not touched.
+    void sizes()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("vault.json")), state = dir.filePath(QStringLiteral("state.json"));
+        FakeController c(dir.path(), fast);
+        setUp(c);
+        const auto fill = [&](int n) {
+            QJsonArray list;
+            for (int i = 0; i < n; ++i) { // the worst case: every ID the same
+                QJsonObject o = parseOtpauth(QStringLiteral("otpauth://totp/Example%20Company%20%1:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBV%2&issuer=Example")
+                                                 .arg(i).arg(QString::number(i, 2).rightJustified(16, QLatin1Char('A')).replace(QLatin1Char('0'), QLatin1Char('A')).replace(QLatin1Char('1'), QLatin1Char('B'))))->toJson();
+                o.insert(QStringLiteral("id"), QStringLiteral("same"));
+                list.append(o);
+            }
+            c.m_vault->data.insert(QStringLiteral("totp"), list);
+        };
+        qint64 took[2];
+        for (const int k : {0, 1}) {
+            fill(k ? 4000 : 1000);
+            QVERIFY(c.m_vault->save());
+            QElapsedTimer timer;
+            timer.start();
+            QCOMPARE(c.accounts().size(), k ? 4000 : 1000);
+            QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Mail?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU")));
+            const QString last = c.accounts().last().toMap().value(QStringLiteral("id")).toString();
+            c.removeAccount(last);
+            QVERIFY(c.m_vault->known());
+            took[k] = qMax<qint64>(1, timer.elapsed());
+            qInfo("%d accounts: file %lld bytes, list, add and remove %lld ms", k ? 4000 : 1000, QFileInfo(path).size(), took[k]);
+        }
+        QVERIFY2(took[1] < 10 * qMax<qint64>(took[0], 20), "not linear"); // squared would be 16 times
+        c.lock();
+        c.unlock(pass);
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), QStringLiteral("unlocked"), 20000);
+        QVERIFY(!c.readOnly());
+        QCOMPARE(c.accounts().size(), 4000);
+
+        // Nothing is written that could not be read again.
+        const QByteArray before = bytes(path);
+        QVERIFY(!c.addAccount(QStringLiteral("otpauth://totp/%1?secret=KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU").arg(QString(int(kVaultLimit), QLatin1Char('x')))));
+        QVERIFY2(c.notice().contains(QStringLiteral("larger than")), qPrintable(c.notice().left(300)));
+        QCOMPARE(bytes(path), before);
+        c.lock();
+
+        QFile big(path);
+        QVERIFY(big.resize(kVaultLimit + 1));
+        const QByteArray stateBefore = bytes(state);
+        c.unlock(pass);
+        QVERIFY(!c.busy() && c.vaultUnreadable());
+        QVERIFY2(c.notice().contains(QStringLiteral("larger than 16 MB")), qPrintable(c.notice()));
+        QCOMPARE(big.size(), kVaultLimit + 1);
+        QCOMPARE(bytes(state), stateBefore);
+        QVERIFY(put(path, before) && QFile::resize(state, kStateLimit + 1));
+        c.unlock(pass);
+        QVERIFY2(!c.busy() && c.notice().contains(state), qPrintable(c.notice()));
+        QCOMPARE(QFileInfo(state).size(), kStateLimit + 1);
     }
 };
 
