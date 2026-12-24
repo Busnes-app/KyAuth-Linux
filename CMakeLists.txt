@@ -164,8 +164,8 @@ if(KYAUTH_TESTS)
     endif()
     add_executable(test_unifiedpush tests/test_unifiedpush.cpp)
     target_link_libraries(test_unifiedpush PRIVATE kyauthapp Qt${QT_VERSION_MAJOR}::Test)
-    add_test(NAME unifiedpush COMMAND "${CMAKE_COMMAND}" -E env KYAUTH_TEST_PRIVATE_BUS=1 "${DBUS_RUN_SESSION}"
-        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf" -- $<TARGET_FILE:test_unifiedpush>)
+    add_test(NAME unifiedpush COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/private-session.sh" "${DBUS_RUN_SESSION}"
+        $<TARGET_FILE:test_unifiedpush>)
     set_tests_properties(unifiedpush PROPERTIES TIMEOUT 30)
     # The built app beside an existing KyAuth's data.
     add_executable(test_two_apps tests/test_two_apps.cpp)
@@ -174,8 +174,8 @@ if(KYAUTH_TESTS)
     target_compile_definitions(test_two_apps PRIVATE KYAUTH_APP="$<TARGET_FILE:kyauth>"
         KYAUTH_RELEASED_APP="${KYAUTH_RELEASED_APP}"
         KYAUTH_OLD_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/kyauth-0.5.0")
-    add_test(NAME two_apps COMMAND "${DBUS_RUN_SESSION}"
-        "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf" -- $<TARGET_FILE:test_two_apps>)
+    add_test(NAME two_apps COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/private-session.sh" "${DBUS_RUN_SESSION}"
+        $<TARGET_FILE:test_two_apps>)
     set_tests_properties(two_apps PROPERTIES TIMEOUT 180)
     # Loads the real QML offscreen and fails on any QML warning.
     add_test(NAME qml_smoke COMMAND kyauth --smoke-test)
