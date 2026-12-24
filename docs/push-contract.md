@@ -43,6 +43,16 @@ is saved, for QR and PIN pairing alike. The reply carries no username, so the ap
 unchanged (`pinCode` + `userId`, no header). Golden vector: `tests/test_protocol.cpp`
 (`pairingProofVector`).
 
+## Ending a pairing
+
+"Unpair" sends `POST /api/notifications/native/devices/{deviceId}/revoke` with `issuedAt` (ms) and
+`signature`: the device key over `kyidentity-device-revoke-v1|<origin>|<deviceId>|<issuedAt>` (hybrid keys
+under the label `kyidentity/1/device-revoke`). The phone forgets the pairing after the answer:
+
+- 2xx: the server removed the phone. It says so again when the request is repeated.
+- 409 with `"error":"required_factor"`: the account needs this phone to sign in, so it stays paired.
+- Anything else, or no answer: unpaired on the phone only, and the notice says to remove it on the server.
+
 ## Delivery
 
 Both transports carry the same plaintext: the flat all-string JSON object Android receives

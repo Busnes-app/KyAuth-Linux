@@ -294,6 +294,13 @@ std::optional<QByteArray> pushTokenMessage(const QString &origin, const QString 
                        QString::number(issuedAtMs), push.transport, tokenHash, push.p256dh, push.auth});
 }
 
+std::optional<QByteArray> deviceRevokeMessage(const QString &origin, const QString &deviceId, qint64 issuedAtMs)
+{
+    if (origin.isEmpty() || deviceId.isEmpty())
+        return std::nullopt;
+    return joinFields({QStringLiteral("kyidentity-device-revoke-v1"), origin, deviceId, QString::number(issuedAtMs)});
+}
+
 Decision parseDecision(int status, const QByteArray &body, const QString &challengeId, QString *error)
 {
     if (status < 200 || status > 299) {

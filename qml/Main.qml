@@ -922,8 +922,21 @@ ApplicationWindow {
                         }
                     }
 
+                    Status {
+                        objectName: "unreadableAccounts"
+                        visible: controller.unreadableAccounts > 0
+                        kind: "warning"
+                        word: controller.unreadableAccounts === 1 ? qsTr("1 account cannot be read")
+                                                                  : qsTr("%1 accounts cannot be read").arg(controller.unreadableAccounts)
+                    }
+                    Body {
+                        visible: controller.unreadableAccounts > 0
+                        text: qsTr("Still in the vault, unchanged. If you installed an older %1, install the newest one. "
+                                   + "Otherwise set up two-step verification again with the account provider.").arg(controller.brandName)
+                    }
+
                     Card {
-                        visible: controller.accounts.length === 0
+                        visible: controller.accounts.length === 0 && controller.unreadableAccounts === 0
                         Title { text: qsTr("No accounts yet"); font.pixelSize: 18 }
                         Body { text: qsTr("Tap + to add your first account.") }
                     }
@@ -1055,9 +1068,11 @@ ApplicationWindow {
                         }
                         Pill {
                             visible: controller.pairing.server !== undefined
+                            objectName: "unpairButton"
                             text: qsTr("Unpair")
                             danger: true
-                            onClicked: confirmation.ask(qsTr("Unpair this device? Sign-in requests will stop arriving here."),
+                            enabled: !controller.busy
+                            onClicked: confirmation.ask(qsTr("Unpair this phone? Sign-in requests stop arriving here, and the server is asked to remove it."),
                                                    qsTr("Unpair"), function () { controller.unpair() })
                         }
                         RowLayout {

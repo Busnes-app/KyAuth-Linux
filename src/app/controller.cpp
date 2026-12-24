@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -20,6 +21,9 @@
 #include <QThread>
 #include <QUrlQuery>
 #include <QUuid>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace ky;
 
@@ -98,8 +102,9 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject 
     });
     QDir().mkpath(m_dir);
     QFile::setPermissions(m_dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    m_dirFd = ::open(QFile::encodeName(m_dir).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     loadState();
-    m_state = QFile::exists(m_dir + QStringLiteral("/vault.json")) ? QStringLiteral("locked") : QStringLiteral("setup");
+    m_state = vaultThere() ? QStringLiteral("locked") : QStringLiteral("setup");
     m_pushStatus = tr("Starting push…");
 
     m_ticker.setInterval(1000);
@@ -108,10 +113,14 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject 
             clearChallenge();
         if (m_lastFailureMs > nowMs()) { // the clock went back: count the delay from now
             m_lastFailureMs = nowMs();
-            saveState();
+            m_stateUnsaved = true;
         }
+        if (m_stateUnsaved)
+            m_stateUnsaved = !saveState();
         for (auto it = m_answered.begin(); it != m_answered.end();)
             it = it.value() <= nowMs() ? m_answered.erase(it) : std::next(it);
+        if (!m_challenge && m_vault) // expired, so nothing more to answer
+            m_unsure.clear();
         emit tick();
     });
     m_ticker.start();
@@ -121,6 +130,25 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject 
         if (s != Qt::ApplicationActive)
             lock();
     });
+}
+
+Controller::~Controller()
+{
+    if (m_dirFd >= 0)
+        ::close(m_dirFd);
+}
+
+bool Controller::vaultThere() const
+{
+    const QFileInfo f(vaultPath());
+    return f.exists() || f.isSymLink();
+}
+
+bool Controller::ownsFolder() const
+{
+    struct stat mine, there;
+    return m_dirFd >= 0 && ::fstat(m_dirFd, &mine) == 0 && ::stat(QFile::encodeName(m_dir).constData(), &there) == 0
+        && mine.st_dev == there.st_dev && mine.st_ino == there.st_ino;
 }
 
 bool Controller::ubuntuTouch() const
@@ -163,6 +191,8 @@ void Controller::loadState()
 
 bool Controller::saveState() const
 {
+    if (!ownsFolder())
+        return false;
     const QJsonObject o{{QStringLiteral("failures"), m_failures},
                         {QStringLiteral("lastFailureMs"), double(m_lastFailureMs)},
                         {QStringLiteral("unifiedPushToken"), m_upToken},
@@ -190,6 +220,10 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
         return say(problem);
     if (passcode != confirm)
         return say(tr("The passcodes do not match."));
+    if (vaultThere()) { // it came back while this page was open: never write over it
+        setState(QStringLiteral("locked"));
+        return say(tr("There is already a vault here. Unlock it with its own passcode."), "warning");
+    }
     // A new vault starts with every attempt, saved before the vault exists, so a count left by
     // an erased or deleted vault can never carry over.
     m_failures = 0;
@@ -198,7 +232,7 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
         return say(tr("Could not save %1's state. Free some storage and try again.").arg(brandName()));
     setBusy(true);
     QPointer<Controller> self(this);
-    const QString path = m_dir + QStringLiteral("/vault.json");
+    const QString path = vaultPath();
     const ScryptParams kdf = m_kdf;
     const quint64 epoch = m_epoch;
     QThread *t = QThread::create([self, path, passcode, kdf, epoch] {
@@ -228,7 +262,7 @@ void Controller::unlock(const QString &passcode)
 {
     if (m_state != QLatin1String("locked") || m_busy || retryIn() > 0)
         return;
-    const QString path = m_dir + QStringLiteral("/vault.json");
+    const QString path = vaultPath();
     // A file that cannot be read never gets as far as a passcode check, so it is never counted.
     if (!Vault::readable(path)) {
         m_vaultUnreadable = true;
@@ -268,9 +302,14 @@ void Controller::unlock(const QString &passcode)
                 return self->say(tr("Could not record the attempt, so the passcode was not checked. Free some storage and try again."));
             }
             if (v->unseal()) {
-                self->m_failures = 0;
-                self->m_lastFailureMs = 0;
-                self->saveState();
+                self->resetFailures();
+                if (v->data.isEmpty()) { // the right passcode, but no vault inside: saving would write over it
+                    v->clearKey();
+                    self->m_vaultUnreadable = true;
+                    emit self->tick();
+                    return self->say(tr("The passcode is right, but this %1 cannot read what the vault holds. Nothing was "
+                                        "changed. Install the newest %1.").arg(self->brandName()));
+                }
                 return self->onUnlocked(*v);
             }
             v->clearKey();
@@ -286,6 +325,15 @@ void Controller::unlock(const QString &passcode)
     });
     connect(t, &QThread::finished, t, &QObject::deleteLater);
     t->start();
+}
+
+void Controller::resetFailures()
+{
+    m_failures = 0;
+    m_lastFailureMs = 0;
+    // Until this is saved the file still counts the attempts, and one wrong passcode after a restart
+    // could erase the vault. The ticker tries again.
+    m_stateUnsaved = !saveState();
 }
 
 void Controller::onUnlocked(Vault vault)
@@ -333,11 +381,17 @@ void Controller::eraseUnreadable()
 
 bool Controller::wipe()
 {
+    lock();
+    // First what may fail: until the vault is gone, the count of wrong passcodes and the rest stay.
+    if (vaultThere() && (!ownsFolder() || !removeFile(vaultPath()))) {
+        say(tr("Could not erase the vault file. Check the storage and try again."));
+        emit tick();
+        return false;
+    }
     if (m_up)
         m_up->unregister();
-    lock();
-    QFile::remove(m_dir + QStringLiteral("/vault.json"));
-    QFile::remove(m_dir + QStringLiteral("/state.json"));
+    if (ownsFolder())
+        removeFile(m_dir + QStringLiteral("/state.json"));
     m_failures = 0;
     m_lastFailureMs = 0;
     m_upToken.clear();
@@ -346,18 +400,16 @@ bool Controller::wipe()
     m_vaultUnreadable = false;
     setState(QStringLiteral("setup"));
     setPushStatus(tr("Push stopped. Restart %1 after setting it up again.").arg(brandName()));
-    if (!QFile::exists(m_dir + QStringLiteral("/vault.json")))
-        return true;
-    say(tr("Could not erase the vault file. Check the storage and try again."));
-    return false;
+    return true;
 }
 
 bool Controller::saveVault(const QJsonObject &before)
 {
-    if (m_vault->save())
+    if (ownsFolder() && m_vault->save())
         return true;
     m_vault->data = before;
-    say(tr("Could not save, so nothing was changed. Is the storage full?"));
+    say(ownsFolder() ? tr("Could not save, so nothing was changed. Is the storage full?")
+                     : tr("%1's data folder was replaced while it was open, so nothing was changed. Restart %1.").arg(brandName()));
     emit pairingChanged();
     emit tick();
     return false;
@@ -391,6 +443,15 @@ QVariantList Controller::accounts() const
                                {QStringLiteral("period"), e->period}});
     }
     return out;
+}
+
+int Controller::unreadableAccounts() const
+{
+    int n = 0;
+    if (m_vault)
+        for (const QJsonValue &v : m_vault->data.value(QStringLiteral("totp")).toArray())
+            n += !TotpEntry::fromJson(v.toObject());
+    return n;
 }
 
 bool Controller::addAccount(const QString &uri)
@@ -494,10 +555,7 @@ void Controller::startPush()
         saveState();
         setPushStatus(tr("The push distributor removed %1. Restart %1 to register again.").arg(brandName()));
     });
-    connect(m_up, &UnifiedPush::received, this, [this](const QByteArray &body) {
-        handlePushBody(body);
-        notifyDesktop();
-    });
+    connect(m_up, &UnifiedPush::received, this, &Controller::receivePush);
     if (m_upToken.isEmpty()) {
         m_upToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
         saveState();
@@ -541,29 +599,36 @@ std::optional<PushCredential> Controller::currentPush() const
                           m_latestToken, QString::fromLatin1(b64url(key.pub)), QString::fromLatin1(b64url(auth))};
 }
 
-void Controller::handlePushBody(const QByteArray &body)
+void Controller::receivePush(const QByteArray &body)
+{
+    if (handlePushBody(body))
+        notifyDesktop();
+}
+
+bool Controller::handlePushBody(const QByteArray &body)
 {
     if (!m_vault) {
         if (m_pending.size() >= 8) // keep the newest: it is the one the user is waiting for
             m_pending.removeFirst();
         m_pending.append(body);
-        return;
+        return true; // sealed until the unlock, so it counts as a request
     }
     const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
     if (p.isEmpty())
-        return;
+        return false;
     auto plain = webPushDecrypt(keyFrom(m_vault->data.value(QStringLiteral("pushKey"))),
                                 QByteArray::fromBase64(m_vault->data.value(QStringLiteral("pushAuth")).toString().toLatin1()),
                                 body);
     if (!plain)
-        return;
+        return false;
     auto c = parseChallenge(*plain, p.value(QStringLiteral("deviceId")).toString(),
                             p.value(QStringLiteral("userId")).toString(), nowMs());
-    if (c && !m_answered.contains(c->challengeId)) {
-        m_challenge = c;
-        m_challengeBody = body;
-        emit tick();
-    }
+    if (!c || m_answered.contains(c->challengeId))
+        return false;
+    m_challenge = c;
+    m_challengeBody = body;
+    emit tick();
+    return true;
 }
 
 void Controller::refreshPushIfNeeded()
@@ -593,6 +658,15 @@ void Controller::refreshPushIfNeeded()
     const QString url = server + QStringLiteral("/api/notifications/native/devices/")
                       + QString::fromLatin1(QUrl::toPercentEncoding(deviceId)) + QStringLiteral("/push-token");
     const PushCredential sent = *push;
+    if (p.contains(QStringLiteral("push"))) {
+        // Without an answer nobody knows which one the server holds, so from here on it is unknown.
+        const QJsonObject before = m_vault->data;
+        QJsonObject unknown = p;
+        unknown.remove(QStringLiteral("push"));
+        m_vault->data.insert(QStringLiteral("pairing"), unknown);
+        if (!saveVault(before))
+            return;
+    }
     m_refreshing = true;
     requestJson("PUT", url, body, [this, sent, deviceId](int status, const QByteArray &reply) {
         m_refreshing = false;
@@ -714,6 +788,9 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
             return say(tr("The server's pairing reply could not be verified."));
         QString error;
         const auto deviceId = parseRegistration(status, reply, r.userId, &error);
+        if (!deviceId && (status == 0 || status >= 500)) // it may have paired: a new code replaces that
+            return say(tr("%1 may or may not have paired this phone. Make a new code there and pair again. (%2)")
+                           .arg(shownOrigin(origin), error));
         if (!deviceId)
             return say(tr("Pairing failed: %1").arg(error));
         if (!m_vault)
@@ -726,8 +803,9 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
                                          {QStringLiteral("userId"), r.userId},
                                          {QStringLiteral("key"), storedKey},
                                          {QStringLiteral("push"), pushJson(sent)}});
-        if (!saveVault(before))
-            return;
+        if (!saveVault(before)) // the server is a step ahead
+            return say(tr("%1 paired this phone, but the phone could not save it. Free some storage, make a new code "
+                          "and pair again.").arg(shownOrigin(origin)));
         clearChallenge();
         say(tr("Paired. Sign-in requests will appear here."), "success");
         emit pairingChanged();
@@ -737,15 +815,48 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
 
 void Controller::unpair()
 {
-    if (!m_vault)
+    if (!m_vault || m_busy)
         return;
+    const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
+    if (p.isEmpty())
+        return;
+    const QString server = p.value(QStringLiteral("serverUrl")).toString(), shown = shownOrigin(server);
+    const QString deviceId = p.value(QStringLiteral("deviceId")).toString();
+    const QString unconfirmed = tr("Unpaired on this phone. %1 did not confirm it and may still list this phone: "
+                                   "remove it in your account there.").arg(shown);
+    const qint64 issuedAt = nowMs();
+    const auto msg = deviceRevokeMessage(originOf(server), deviceId, issuedAt);
+    const QByteArray sig =
+        msg ? signDeviceMessage(p.value(QStringLiteral("key")), kHybridDeviceRevokeLabel, *msg) : QByteArray();
+    if (sig.isEmpty())
+        return dropPairing(unconfirmed);
+    const QString url = server + QStringLiteral("/api/notifications/native/devices/")
+                      + QString::fromLatin1(QUrl::toPercentEncoding(deviceId)) + QStringLiteral("/revoke");
+    setBusy(true);
+    say(tr("Asking %1 to remove this phone…").arg(shown), "info");
+    // The server first: it needs the key that goes with the pairing. It says yes again to a repeat.
+    requestJson("POST", url, {{QStringLiteral("issuedAt"), double(issuedAt)},
+                              {QStringLiteral("signature"), QString::fromLatin1(sig.toBase64())}},
+                [this, shown, unconfirmed](int status, const QByteArray &reply) {
+        setBusy(false);
+        if (!m_vault)
+            return say(tr("Locked before unpairing finished. Unlock and unpair again."), "warning");
+        if (status == 409 && QJsonDocument::fromJson(reply).object().value(QStringLiteral("error")).toString()
+                                 == QLatin1String("required_factor"))
+            return say(tr("Still paired: your account needs this phone to sign in. Add another way to sign in at %1 "
+                          "first, then unpair.").arg(shown), "warning");
+        dropPairing(status >= 200 && status <= 299 ? tr("Unpaired. %1 removed this phone.").arg(shown) : unconfirmed);
+    });
+}
+
+void Controller::dropPairing(const QString &notice)
+{
     const QJsonObject before = m_vault->data;
-    const QString server = pairing().value(QStringLiteral("server")).toString();
     m_vault->data.remove(QStringLiteral("pairing"));
     if (!saveVault(before))
-        return;
+        return say(tr("Could not save, so this phone still holds the pairing. Free some storage and unpair again."));
     clearChallenge();
-    say(tr("Unpaired. Also remove this device in your account at %1.").arg(server), "info");
+    say(notice, "info");
     emit pairingChanged();
     emit tick();
 }
@@ -809,8 +920,21 @@ void Controller::respond(const QString &challengeId, bool approve, const QString
                     if (m_challenge && m_challenge->challengeId == c.challengeId)
                         clearChallenge();
                 }
+                std::optional<bool> sentBefore; // an earlier answer to it got no reply
+                if (status != 429 && m_unsure.contains(c.challengeId))
+                    sentBefore = m_unsure.take(c.challengeId);
                 emit tick();
                 refreshPushIfNeeded();
+                if (d == Decision::Error && (status == 0 || status >= 500 || (status >= 200 && status <= 299))) {
+                    // An approval is never forgotten for a later "no" that got lost as well.
+                    m_unsure.insert(c.challengeId, approve || sentBefore.value_or(false));
+                    return say(tr("Your answer may or may not have arrived: look at the sign-in screen. (%1)").arg(error));
+                }
+                if (d == Decision::Error && sentBefore)
+                    return say(*sentBefore ? tr("The server took no second answer. Your approval may have counted. "
+                                                "If you did not mean it, end that session in your account.")
+                                           : tr("The server took no second answer. Your first one, a denial, may have counted."),
+                               "warning");
                 if (d == Decision::Error)
                     return say(tr("Not sent: %1").arg(error));
                 if (!approve)

@@ -67,6 +67,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
    | QR pairing (`register`) | No, but HMAC-bound to the QR token both ways: the token never crosses the wire, the request proof covers origin and exact body, the reply proof covers origin, request hash and exact reply (`pairingProof`, `pairingReplyVerified`, `src/core/protocol.cpp`) | Block pairing. Nothing saved from an unproven reply |
    | PIN pairing (`register`) | No: it enrols the key | Its own key enrolled, or the PIN spent; forged `deviceId`. A reply for another `userId` is refused. Trust on first use |
    | MFA answer (`/api/mfa/push/respond`) | Yes: origin, user, device, challenge, purpose, expiry, decision, digits | Block or delay an answer, show a false result. Never an approval |
+   | Unpairing (`revoke`) | Yes: origin, device, time | Block it, or claim the phone was removed or is still needed. Never another device's removal |
    | Push-token update (`push-token`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The push endpoint and RFC 8291 keys it carries |
 
    With the push endpoint and keys, a forged sealed request can be delivered: it can show attacker
@@ -78,8 +79,8 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 3. **D-Bus → UnifiedPush connector.** Calls must carry KyAuth's token and come from the
    current owner of the chosen distributor's bus name (`src/app/unifiedpush.cpp`).
 4. **App → its files.** `vault.json` is scrypt plus AES-256-GCM, written atomically with mode
-   0600 (`src/core/vault.cpp`). One process owns the data directory (`QLockFile`,
-   `src/app/main.cpp`).
+   0600 (`src/core/vault.cpp`). One process owns the data directory (`ownFolder`, taken in
+   `src/app/main.cpp` before anything is read).
 5. **Flatpak sandbox.** The app gets Wayland or X11, the network, and two D-Bus names: the
    UnifiedPush distributors and notifications. No filesystem access is granted
    (`packaging/flatpak/app.busnes.kyauth.yaml`). Krotri Auth is a separate app with its own ID, folders

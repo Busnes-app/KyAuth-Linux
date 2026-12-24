@@ -27,6 +27,7 @@ class Controller : public QObject {
     Q_PROPERTY(int attemptsLeft READ attemptsLeft NOTIFY tick)   // wrong passcodes left before the erase
     Q_PROPERTY(bool vaultUnreadable READ vaultUnreadable NOTIFY tick) // the last unlock could not read the vault
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY tick)
+    Q_PROPERTY(int unreadableAccounts READ unreadableAccounts NOTIFY tick) // kept in the vault, not in `accounts`
     Q_PROPERTY(QVariantMap pairing READ pairing NOTIFY pairingChanged)
     Q_PROPERTY(QString pushStatus READ pushStatus NOTIFY pushStatusChanged)
     Q_PROPERTY(QString pushState READ pushState NOTIFY pushStatusChanged)   // ready | waiting | error
@@ -45,6 +46,7 @@ class Controller : public QObject {
 
 public:
     Controller(const QString &dataDir, const ky::ScryptParams &kdf, QObject *parent = nullptr);
+    ~Controller() override;
 
     void startPush(); // Nura: UnifiedPush over D-Bus. Ubuntu Touch push starts from QML.
 
@@ -53,9 +55,10 @@ public:
     QString notice() const { return m_notice; }
     QString noticeKind() const { return m_noticeKind; }
     int retryIn() const;
-    int attemptsLeft() const { return ky::kWipeAfterFailures - m_failures; }
+    int attemptsLeft() const { return qMax(0, ky::kWipeAfterFailures - m_failures); }
     bool vaultUnreadable() const { return m_vaultUnreadable; }
     QVariantList accounts() const;
+    int unreadableAccounts() const;
     QVariantMap pairing() const;
     QString pushStatus() const { return m_pushStatus; }
     QString pushState() const;
@@ -85,6 +88,8 @@ public:
     // pair() would refuse (with a notice).
     Q_INVOKABLE QVariantMap readPairing(const QString &code);
     Q_INVOKABLE void pair(const QString &code);
+    // Asks the server to remove this device, then forgets the pairing. Kept only when the server says the
+    // account needs this phone, or when that could not be saved.
     Q_INVOKABLE void unpair();
     // `challengeId` is the request the screen showed; a replaced request is refused.
     Q_INVOKABLE void approve(const QString &challengeId, const QString &digits);
@@ -115,18 +120,25 @@ private:
     // Saves the vault; on failure restores `before` and reports it.
     bool saveVault(const QJsonObject &before);
     void clearChallenge();
-    bool wipe(); // false if the vault file is still there
+    bool wipe(); // false, with a notice and nothing else changed, if the vault file could not be erased
+    QString vaultPath() const { return m_dir + QStringLiteral("/vault.json"); }
+    bool vaultThere() const; // also when it cannot be read, or is a link to storage that is away
+    // The folder this copy locked is still the one at its path; another copy may own a new one there.
+    bool ownsFolder() const;
+    void dropPairing(const QString &notice);
     QString unreadableNotice() const;
+    void resetFailures();
     void onUnlocked(ky::Vault vault);
 
     std::optional<ky::PushCredential> currentPush() const;
-    void handlePushBody(const QByteArray &body);
+    bool handlePushBody(const QByteArray &body); // false: nothing here for the user
+    void receivePush(const QByteArray &body);
     void refreshPushIfNeeded();
     void submitPairing(const ky::PairingRequest &r, const ky::PushCredential &sent, bool useHybrid);
     void respond(const QString &challengeId, bool approve, const QString &digits);
-    void notifyDesktop();
 
 protected:
+    virtual void notifyDesktop(); // virtual so tests can count
     using Done = std::function<void(int status, const QByteArray &body, const QByteArray &pairingProof)>;
     // HTTPS JSON request; status 0 means no response. A non-empty `pairingProof` is sent as
     // kPairingProofHeader, and the reply's header is handed back. Virtual so tests can answer it.
@@ -139,6 +151,7 @@ private:
     friend class TestController;
 
     QString m_dir;
+    int m_dirFd = -1; // keeps the folder's identity from being reused
     ky::ScryptParams m_kdf;
     QString m_state;
     bool m_busy = false;
@@ -152,6 +165,7 @@ private:
     bool m_refreshing = false;
     QList<QByteArray> m_pending; // encrypted pushes that arrived while locked
     QHash<QString, qint64> m_answered; // challenge ID -> expiry: answered, never shown again
+    QHash<QString, bool> m_unsure; // challenge ID -> approved: sent, and no word whether it arrived
     bool m_vaultUnreadable = false;
     QTimer m_ticker;
     QNetworkAccessManager m_net;
@@ -159,6 +173,7 @@ private:
 
     // state.json: not secret, readable while locked.
     int m_failures = 0;
+    bool m_stateUnsaved = false;
     qint64 m_lastFailureMs = 0;
     QString m_upToken;
     QString m_latestToken; // UnifiedPush endpoint or Ubuntu Push token

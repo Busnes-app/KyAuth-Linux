@@ -80,6 +80,17 @@ private slots:
         QVERIFY(!pushResponseMessage(o, QString(), d, challenge("login"), true, QStringLiteral("42")));
     }
 
+    // The string KyIdentity's own test holds (internal/mfa/push_target_test.go).
+    void deviceRevokeMessages()
+    {
+        const QString o = QStringLiteral("https://id.example.com");
+        QCOMPARE(*deviceRevokeMessage(o, QStringLiteral("d-456"), 1791331200000),
+                 QByteArray("kyidentity-device-revoke-v1|https://id.example.com|d-456|1791331200000"));
+        QVERIFY(!deviceRevokeMessage(o, QStringLiteral("d|456"), 1));
+        QVERIFY(!deviceRevokeMessage(o, {}, 1));
+        QVERIFY(!deviceRevokeMessage({}, QStringLiteral("d-456"), 1));
+    }
+
     void pushTokenMessages()
     {
         const QString o = QStringLiteral("https://id.example.com");

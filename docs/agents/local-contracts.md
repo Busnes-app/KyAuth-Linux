@@ -58,8 +58,21 @@
   pushes and drops the oldest.
 - Approve/deny carry the challenge ID the screen showed; the controller refuses any other,
   and the QML clears a typed number when the shown request changes.
-- One process owns the data directory (`kyauth.lock`, `QLockFile`). Every vault change goes
-  through `saveVault(before)`, which restores the in-memory data if the write fails.
+- One process owns the data directory (`ownFolder`, a kernel lock on `kyauth.lock` taken in `main()` before
+  anything is read). Not `QLockFile`: it also believes the process ID in the file. If the folder is replaced
+  at its path (`ownsFolder`), this process writes and erases nothing there. Every vault change goes through
+  `saveVault(before)`, which restores the in-memory data if the write fails. Writes and removals sync the
+  folder; a failed folder sync is not a failed save, because the new file is already in place.
+- Never write over a vault: `createPasscode` refuses when a file or link is there, and an opened vault with
+  nothing readable inside stays locked. An erase removes the vault first; if that fails, the count of wrong
+  passcodes stays and the app says so.
+- `accounts()` leaves out entries this version cannot read; `unreadableAccounts` counts them, the vault page
+  says so, and they stay in the file as they are.
+- No answer (or 5xx, or an unreadable 2xx) is not "not sent". A push answer may have counted, a pairing may
+  exist, and the server may already know a new push address: say so, or send again. An approval that may
+  have counted is not forgotten when a later denial is refused.
+- `unpair()` asks the server first (`docs/push-contract.md`, Ending a pairing).
+- Notifications are fixed text, since they can show on the lock screen (`tests/test_two_apps.cpp`).
 - The UnifiedPush connector accepts calls only with its token and only from the current owner
   of the chosen distributor's bus name.
 - Brand (`KY_BRAND`, `cmake/brand.cmake`): `ky` (default) or `krotri`, chosen at configure time.
@@ -73,7 +86,9 @@
   D-Bus and push names, data and config folders. All of them derive from `packaging/app-id.json` in
   `cmake/brand.cmake`; never write an ID anywhere else. Krotri Auth never reads, moves or imports
   KyAuth's data. Its ID is `com.krotri.auth` (owner, 2026-12-23), click `auth.krotri`, permanent from its first release.
-  `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release) and refuses
+  `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release). It reads the
+  finished file: `KY-APP-IDENTITY{…}` in the program (`src/app/main.cpp`), IDs, names and every permission.
+  A new permission needs a change in the manifest only. It also refuses
   to pass Krotri Auth for publishing until it has an address and a signing key;
   `tests/test_two_apps.cpp` starts the built app beside an old KyAuth. `tests/data/kyauth-0.5.0` was
   written by v0.5.0 and stays as it is: every later KyAuth must open it.

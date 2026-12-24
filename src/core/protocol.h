@@ -78,6 +78,8 @@ std::optional<QByteArray> pushResponseMessage(const QString &origin, const QStri
                                               bool approve, const QString &digits);
 std::optional<QByteArray> pushTokenMessage(const QString &origin, const QString &deviceId,
                                            qint64 issuedAtMs, const PushCredential &push);
+// Signed by the device key, it removes this device and no other from the account.
+std::optional<QByteArray> deviceRevokeMessage(const QString &origin, const QString &deviceId, qint64 issuedAtMs);
 
 Decision parseDecision(int status, const QByteArray &body, const QString &challengeId, QString *error);
 
