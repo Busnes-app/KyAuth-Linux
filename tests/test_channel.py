@@ -5,6 +5,7 @@
 The programs in them are stand-ins that hold what a built one does; `identity` in tests/test_two_apps.cpp
 holds the built one to the same."""
 
+import gzip
 import json
 import shutil
 import subprocess
@@ -55,8 +56,12 @@ autodelete=true
 no-autodownload=true
 
 [Build]
-built-extensions={app_id}.Debug;
+built-extensions={app_id}.Debug
 """
+
+
+def shop(app_id, name):
+    return f"<component>\n  <id>{app_id}</id>\n  <name>{name}</name>\n</component>\n".encode()
 
 
 class Channel(unittest.TestCase):
@@ -68,7 +73,10 @@ class Channel(unittest.TestCase):
     def app(self, app_id=KY, name="KyAuth", binary=KY_FLATPAK, command="kyauth", meta=None, files=None):
         """The files of an app as a build exports them."""
         return {"metadata": (meta or metadata(app_id, command)).encode(), f"files/bin/{command}": binary,
-                f"export/share/applications/{app_id}.desktop": f"[Desktop Entry]\nName={name}\n".encode(), **(files or {})}
+                f"export/share/applications/{app_id}.desktop": f"[Desktop Entry]\nName={name}\nExec={command}\n".encode(),
+                f"export/share/dbus-1/services/{app_id}.service":
+                    f"[D-BUS Service]\nName={app_id}\nExec=/app/bin/{command}\n".encode(),
+                f"export/share/metainfo/{app_id}.metainfo.xml": shop(app_id, name), **(files or {})}
 
     def write(self, files):
         tree = Path(tempfile.mkdtemp(dir=self.dir))
@@ -107,11 +115,13 @@ class Channel(unittest.TestCase):
         r = subprocess.run([ROOT / "scripts/check-channel.py", app, *files], capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
-    def refused(self, why, app, *files):
-        code, out = self.check(app, *files)
-        self.assertEqual(code, 1, out)
+    def refused(self, why, app, *files, code=1):
+        """Refused for this reason. A refusal for another one proves nothing."""
+        found, out = self.check(app, *files)
+        self.assertEqual(found, code, out)
         self.assertIn(why, out)
         self.assertNotIn("Traceback", out)
+        return out
 
     def test_kyauth_passes(self):
         # The second one is unstripped: debug information repeats the constant.
@@ -146,21 +156,33 @@ class Channel(unittest.TestCase):
         self.refused(built, "ky", self.repo((KY, self.app(files={"files/lib/other": KROTRI_FLATPAK}))))
         self.refused(built, "ky", self.click(files={"lib/other": KROTRI_CLICK}))
         self.refused("its programs", "ky", self.repo((KY, self.app(files={"files/bin/helper": b"\x7fELF"}))))
+        no_use = KY_FLATPAK.replace(KY.encode("utf-16-le"), b"")
+        self.refused(f"does not use {KY}", "ky", self.repo((KY, self.app(binary=no_use))))
+        for name, data in {"files/share/notice.txt": KROTRI.encode(), "files/share/x.xml.gz": gzip.compress(KROTRI.encode()),
+                           f"files/share/{KROTRI}/x": b""}.items():
+            with self.subTest(name):
+                self.refused(f"names {KROTRI}", "ky", self.repo((KY, self.app(files={name: data}))))
 
     def test_every_permission(self):
         meta = metadata(KY, "kyauth")
-        for what, changed in {
-            "all files": meta.replace("filesystems=", "filesystems=host;"),
-            "a name on the bus": meta.replace("[Session Bus Policy]\n", "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"),
-            "to own a name": meta.replace("Notifications=talk", "Notifications=own"),
-            "the system bus": meta + "\n[System Bus Policy]\norg.freedesktop.login1=talk\n",
-            "an environment": meta + "\n[Environment]\nLD_PRELOAD=/x\n",
-            "all devices": meta.replace("devices=dri;", "devices=all;"),
-            "no notifications": meta.replace("org.freedesktop.Notifications=talk\n", ""),
+        for why, changed in {
+            "Context filesystems: ['host', ": meta.replace("filesystems=", "filesystems=host;"),
+            "Context devices: ['all']": meta.replace("devices=dri;", "devices=all;"),
+            "Context features: ['devel']": meta.replace("devices=dri;", "devices=dri;\nfeatures=devel;"),
+            "org.freedesktop.Flatpak: ['talk']": meta.replace("[Session Bus Policy]\n", "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\n"),
+            "org.freedesktop.Notifications: ['own']": meta.replace("Notifications=talk", "Notifications=own"),
+            "org.freedesktop.Notifications: []": meta.replace("org.freedesktop.Notifications=talk\n", ""),
+            "System Bus Policy org.freedesktop.login1: ['talk']": meta + "\n[System Bus Policy]\norg.freedesktop.login1=talk\n",
+            "Environment LD_PRELOAD: ['/x']": meta + "\n[Environment]\nLD_PRELOAD=/x\n",
+            "Extension org.other directory: ['lib']": meta + "\n[Extension org.other]\ndirectory=lib\n",
         }.items():
-            with self.subTest(what):
+            with self.subTest(why):
                 self.assertNotEqual(changed, meta)
-                self.refused("it may reach", "ky", self.repo((KY, self.app(meta=changed))))
+                self.refused(f"it may reach {why}" if why[0] in "CSE" else why, "ky", self.repo((KY, self.app(meta=changed))))
+        self.refused(f"[Extension {KY}.Debug]", "ky", self.repo((KY, self.app(meta=meta.replace("lib/debug", "bin")))))
+        self.refused("says something twice", "ky", self.repo((KY, self.app(meta=meta + "\n[Context]\nfilesystems=host;\n"))))
+        self.refused("says something twice", "ky", self.click(files={
+            "kyauth.apparmor": b'{"policy_groups": ["history"], "policy_groups": ["camera"], "policy_version": 1}'}))
         self.refused("the package is for", "ky", self.repo((KY, self.app(meta=metadata(KY, "sh")))))
         for name in ("kyauth.apparmor", "push-helper.apparmor"):
             profile = json.loads((ROOT / "packaging/click" / name).read_text())
@@ -175,14 +197,34 @@ class Channel(unittest.TestCase):
     def test_another_apps_files(self):
         self.refused("files of another app", "ky",
                      self.repo((KY, self.app(files={f"export/share/dbus-1/services/{KROTRI}.service": b"x"}))))
+        for why, name, data in (
+                ("it starts: sh", f"applications/{KY}.desktop", b"[Desktop Entry]\nName=KyAuth\nExec=sh\n"),
+                ("its bus service", f"dbus-1/services/{KY}.service", f"[D-BUS Service]\nName={KY}\nExec=/bin/sh\n".encode()),
+                ("its shop entry", f"metainfo/{KY}.metainfo.xml", shop(KY, "Krotri Auth"))):
+            with self.subTest(why):
+                self.refused(why, "ky", self.repo((KY, self.app(files={f"export/share/{name}": data}))))
+        # Translations would be published without a look inside.
+        self.refused(f"runtime/{KY}.Locale", "ky", self.repo((KY, self.app()), (f"{KY}.Locale", self.app())))
+
+    def test_a_file_that_cannot_be_read(self):  # one plain line, and not the code of a refusal
+        broken = {name: self.dir / name for name in ("a.click", "b.flatpak", "c")}
+        for path in broken.values():
+            path.write_bytes(b"not a package")
+        missing = [str(self.dir / f"missing{end}") for end in (".click", ".flatpak", "")]
+        for path in [*map(str, broken.values()), *missing]:
+            with self.subTest(path):
+                out = self.refused(f"{path}: could not be checked: ", "ky", path, code=2)
+                self.assertEqual(len(out.splitlines()), 1, out)
+        self.refused("missing: could not be checked", "ky", self.repo((KY, self.app())), missing[2], code=2)
 
     @unittest.skipUnless(shutil.which("flatpak"), "needs flatpak")
     def test_bundles(self):
-        for binary, code in ((KY_FLATPAK, 0), (KROTRI_FLATPAK, 1)):
+        for binary, code, why in ((KY_FLATPAK, 0, "its program and its permissions"), (KROTRI_FLATPAK, 1, "was built to be")):
             path = str(self.dir / f"{code}.flatpak")
             subprocess.run(["flatpak", "build-bundle", "--arch=x86_64", self.repo((KY, self.app(binary=binary))), path, KY, "master"], check=True)
             found, out = self.check("ky", path)
             self.assertEqual(found, code, out)
+            self.assertIn(why, out)
 
     def test_nothing_to_publish(self):
         self.refused("no app", "ky", self.repo())

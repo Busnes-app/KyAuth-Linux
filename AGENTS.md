@@ -67,7 +67,9 @@ CredentialProvider) are not ported.
   what a notification says while locked, and that no compiled QML reaches the user's cache.
 - `tests/test_channel.py` (needs `ostree` and `dpkg-deb`; run by the Flatpak job) checks
   `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it
-  has an address and a signing key.
+  has an address and a signing key. Every refusal is tested for its reason, and a file that cannot be read
+  ends with its own exit code. After a change to the check, also run `tests/wrong_bundle.py` by hand on both real
+  Flatpaks: CI builds no Krotri Auth.
 - `unifiedpush` drives the real connector over an owned `dbus-run-session`, with
   no service activation directories. Run it through CTest; the test refuses direct
   execution. Its child distributor checks current-owner/token admission, binary
