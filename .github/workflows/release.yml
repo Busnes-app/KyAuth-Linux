@@ -222,6 +222,10 @@ jobs:
               "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME"
           done
 
+      # Again on the files people get: the merged repository and the bundles made from it.
+      - name: The finished files are KyAuth
+        run: scripts/check-channel.py ky _site/repo kyauth-*.flatpak
+
       - name: Destroy signing key
         if: always()
         run: rm -rf "$RUNNER_TEMP/gnupg"

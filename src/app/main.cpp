@@ -26,6 +26,11 @@ namespace {
 #define KY_FOLDER KY_DATA_DIR
 #endif
 
+// What this program was built to be. scripts/check-channel.py reads it out of the finished package.
+[[gnu::used]] const char kIdentity[] =
+    "KY-APP-IDENTITY{\"id\":\"" KY_APP_ID "\",\"click\":\"" KY_CLICK_NAME "\",\"program\":\"" KY_EXECUTABLE
+    "\",\"folder\":\"" KY_FOLDER "\",\"name\":\"" KY_BRAND_NAME "\"}";
+
 int g_warnings = 0;
 
 void countWarnings(QtMsgType type, const QMessageLogContext &, const QString &msg)

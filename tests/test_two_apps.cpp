@@ -124,6 +124,29 @@ private slots:
 #else
         QCOMPARE(mine, kyauth);
 #endif
+        // The program says the same about itself and never names the other app. That is what
+        // scripts/check-channel.py reads out of a finished package.
+        QFile f(QStringLiteral(KYAUTH_APP));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray program = f.readAll();
+        const QByteArray mark = QByteArray("KY-APP-") + "IDENTITY{";
+        QVERIFY(program.contains(mark));
+        for (int at = int(program.indexOf(mark)); at >= 0; at = int(program.indexOf(mark, at + 1))) { // debug info repeats it
+            const int from = at + int(mark.size()) - 1;
+            QCOMPARE(QJsonDocument::fromJson(program.mid(from, int(program.indexOf('}', from)) + 1 - from)).object(),
+                     (QJsonObject{{QStringLiteral("id"), mine.at(0)}, {QStringLiteral("click"), mine.at(1)},
+                                  {QStringLiteral("program"), mine.at(2)}, {QStringLiteral("folder"), mine.at(3)},
+                                  {QStringLiteral("name"), QStringLiteral(KY_BRAND_NAME)}}));
+        }
+#if KY_BRAND_KROTRI
+        const QStringList other{kyauth.at(0), kyauth.at(1)};
+#else
+        const QStringList other{QStringLiteral("com.krotri.auth"), QStringLiteral("auth.krotri")};
+#endif
+        for (const QString &name : other) {
+            QVERIFY2(!program.contains(name.toUtf8()), qPrintable(name));
+            QVERIFY2(!program.contains(QByteArray(reinterpret_cast<const char *>(name.utf16()), int(name.size()) * 2)), qPrintable(name));
+        }
     }
 
     void besideAnOldKyAuth()
