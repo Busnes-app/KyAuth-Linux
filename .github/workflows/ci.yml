@@ -69,6 +69,8 @@ jobs:
         env:
           KYAUTH_REQUIRE_PQ_TLS: "1"
         run: ctest --test-dir build --output-on-failure
+      - name: No test was left out
+        run: tests/no-skips.sh build ${{ matrix.brand }}
       - name: Keep native TLS test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -97,7 +99,9 @@ jobs:
           CLICKABLE_DOCKER_COMMAND: docker
         run: ~/.local/bin/clickable build --arch arm64 --accept-review-errors
       - name: The click is KyAuth
-        run: scripts/check-channel.py ky build/aarch64-linux-gnu/app/*.click
+        run: |
+          command -v cmake || { sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake; }
+          scripts/check-channel.py ky build/aarch64-linux-gnu/app/*.click
 
   # libFuzzer (ASan+UBSan) over the text a QR scan or paste hands the app: otpauth:// links
   # and KyIdentity pairing codes (fuzz/). Replays the seed corpus, then fuzzes for a minute.

@@ -23,7 +23,7 @@ jobs:
           - arch: aarch64
             runs_on: ubuntu-24.04-arm
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,8 +45,6 @@ jobs:
             appstreamcli validate --no-net "$RUNNER_TEMP/$brand/$id.metainfo.xml"
             desktop-file-validate "$RUNNER_TEMP/$brand/$id.desktop"
           done
-          # Krotri Auth is not published, so its own manifest is only read.
-          flatpak-builder --show-manifest "$RUNNER_TEMP/krotri/$id.yaml" > /dev/null
 
       # Flathub's CDN drops pulls now and then; flatpak install resumes, so retry it.
       - name: Install runtime and SDK
@@ -80,17 +78,32 @@ jobs:
           env -u DBUS_SESSION_BUS_ADDRESS timeout 60 flatpak-builder --run build-flatpak "$MANIFEST" \
             env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software kyauth --smoke-test
 
+      # It gets its name only once it has passed.
       - name: Build unsigned bundle
         run: |
+          mkdir unchecked
           flatpak build-bundle --arch="${{ matrix.arch }}" "repo-${{ matrix.arch }}" \
-            "kyauth-${{ matrix.arch }}.flatpak" "$APP_ID" \
+            "unchecked/kyauth-${{ matrix.arch }}.flatpak" "$APP_ID" \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
-          scripts/check-channel.py ky "kyauth-${{ matrix.arch }}.flatpak"
+          scripts/check-channel.py ky "unchecked/kyauth-${{ matrix.arch }}.flatpak"
+          mv "unchecked/kyauth-${{ matrix.arch }}.flatpak" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-bundle-${{ matrix.arch }}-${{ github.sha }}
           path: kyauth-${{ matrix.arch }}.flatpak
           if-no-files-found: error
+
+      # Krotri Auth is not published. It is built to see that the check knows it, and that it cannot pass as
+      # KyAuth. Once, because the check does not depend on the processor.
+      - name: Krotri Auth and changed packages are refused
+        if: matrix.arch == 'x86_64'
+        run: |
+          id=$(jq -r .krotri packaging/app-id.json)
+          cd "$RUNNER_TEMP"
+          flatpak-builder --user --state-dir=krotri-state --repo=krotri-repo krotri-app "krotri/$id.yaml"
+          flatpak build-bundle krotri-repo krotri.flatpak "$id"
+          cd "$GITHUB_WORKSPACE"
+          tests/wrong_bundle.py "kyauth-${{ matrix.arch }}.flatpak" "$RUNNER_TEMP/krotri.flatpak"
 
       # tar, uncompressed: OSTree objects are already compressed, and tar keeps the layout.
       - name: Pack OSTree repo

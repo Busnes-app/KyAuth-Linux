@@ -94,7 +94,7 @@ jobs:
       - name: Install Flatpak and OSTree
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak ostree
+          sudo apt-get install -y --no-install-recommends flatpak ostree cmake
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -215,16 +215,20 @@ jobs:
             packaging/flatpak/site/index.html.in > _site/index.html
           touch _site/.nojekyll # serve the OSTree repo byte for byte
           # --repo-url and --gpg-keys make a bundle install updatable from the signed repo.
+          mkdir unchecked
           for arch in x86_64 aarch64; do
-            flatpak build-bundle --arch="$arch" _site/repo "kyauth-$arch.flatpak" "$APP_ID" \
+            flatpak build-bundle --arch="$arch" _site/repo "unchecked/kyauth-$arch.flatpak" "$APP_ID" \
               --repo-url="$PAGES_URL/repo/" --gpg-keys=_site/kyauth.gpg \
               --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
               "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME"
           done
 
-      # Again on the files people get: the merged repository and the bundles made from it.
+      # Again on the files people get: the merged repository and the bundles made from it,
+      # which get their place only once they have passed.
       - name: The finished files are KyAuth
-        run: scripts/check-channel.py ky _site/repo kyauth-*.flatpak
+        run: |
+          scripts/check-channel.py ky _site/repo unchecked/kyauth-*.flatpak
+          mv unchecked/kyauth-*.flatpak .
 
       - name: Destroy signing key
         if: always()
