@@ -5,8 +5,9 @@
 
 Takes OSTree repositories from flatpak-builder, Flatpak bundles and clicks. An update replaces the app a
 person already has, so KyAuth's channel may hold nothing but KyAuth. Everything is read out of the finished
-file: the IDs and names, what the program inside was built to be, and every permission. The IDs are in
-packaging/app-id.json, the permissions in packaging/flatpak and packaging/click.
+file: the IDs, names and icons, what the program inside was built to be, and every permission. The IDs are in
+packaging/app-id.json, names and icons in packaging/brand, the permissions in packaging/flatpak and
+packaging/click. It proves which app a file is and what it may reach, not what the program does with that.
 Krotri Auth has no channel yet, so nothing may be published as krotri.
 Ends with 1 when a file is refused and 2 when one cannot be read. Nothing may be published after either.
 Needs ostree for a repository, flatpak too for a bundle, and dpkg-deb for a click."""
@@ -38,7 +39,10 @@ class App:
 
     def __init__(self, brand):
         ids = json.loads((ROOT / "packaging/app-id.json").read_text())
-        native = json.loads((ROOT / f"packaging/brand/{brand}/brand-build.json").read_text())["products"]["kyauth"]["native"]
+        self.art = ROOT / "packaging/brand" / brand
+        products = json.loads((self.art / "brand-build.json").read_text())["products"]
+        native = products["kyauth"]["native"]
+        self.comment = f"Authenticator codes and {products['kyidentity']['native']['name']} sign-in approvals"
         self.id, self.click, self.program = ids[brand], click_name(ids[brand]), PROGRAMS[brand]
         self.name, self.label = native["name"], native["launcherLabel"]
         self.folder = "kyauth" if brand == "ky" else self.id
@@ -107,6 +111,10 @@ def entry(path):
     return {s: dict(ini[s]) for s in ini.sections()}
 
 
+def says(launcher, *names):
+    return {n: launcher.get(n) for n in names}
+
+
 def differ(what, found, want):
     return [] if found == want else [f"{what}: {found}, not {want}"]
 
@@ -157,6 +165,12 @@ def app_faults(tree, app):
     launcher = entry(share / f"applications/{app.id}.desktop").get("Desktop Entry", {})
     faults += differ("its name", launcher.get("Name"), app.name)
     faults += differ("it starts", launcher.get("Exec"), app.program)
+    faults += differ("its launcher says", says(launcher, "Icon", "Comment"), {"Icon": app.id, "Comment": app.comment})
+    art = {f"{p.stem[5:]}x{p.stem[5:]}/apps/{app.id}.png": p for p in app.art.glob("icon-*.png")}
+    icons = {str(p.relative_to(share / "icons/hicolor")): p for p in share.glob("icons/hicolor/**/*") if p.is_file()}
+    faults += differ("its icons", sorted(icons), sorted(art))
+    faults += [f"its icon {n} is not the one in {app.art.relative_to(ROOT)}" for n in sorted(icons.keys() & art.keys())
+               if icons[n].read_bytes() != art[n].read_bytes()]
     faults += differ("its bus service", entry(share / f"dbus-1/services/{app.id}.service").get("D-BUS Service", {}),
                      {"Name": app.id, "Exec": f"/app/bin/{app.program}"})
     info = share / f"metainfo/{app.id}.metainfo.xml"
@@ -206,6 +220,10 @@ def click(path, app):
             faults += differ(f"{name} allows", found, want)
         desktop = entry(tree / "kyauth.desktop").get("Desktop Entry", {})
         faults += differ("it starts", (desktop.get("Exec"), desktop.get("Name")), (app.program, app.label))
+        faults += differ("its launcher says", says(desktop, "Icon", "Comment"), {"Icon": "kyauth.png", "Comment": app.comment})
+        icon = tree / "kyauth.png"
+        if not icon.is_file() or icon.read_bytes() != (app.art / "click.png").read_bytes():
+            faults.append(f"its icon is not {(app.art / 'click.png').relative_to(ROOT)}")
         faults += differ("its push helper", read_json(tree / "push-helper.json"), {"exec": "push-helper", "app_id": f"{app.click}_{app.program}"})
         return faults
 

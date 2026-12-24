@@ -60,6 +60,15 @@ built-extensions={app_id}.Debug
 """
 
 
+def launcher(name, command, icon, server="KyIdentity"):
+    return (f"[Desktop Entry]\nName={name}\nComment=Authenticator codes and {server} sign-in approvals\n"
+            f"Exec={command}\nIcon={icon}\n").encode()
+
+
+def art(brand, file):
+    return (ROOT / "packaging/brand" / brand / file).read_bytes()
+
+
 def shop(app_id, name):
     return f"<component>\n  <id>{app_id}</id>\n  <name>{name}</name>\n</component>\n".encode()
 
@@ -73,7 +82,8 @@ class Channel(unittest.TestCase):
     def app(self, app_id=KY, name="KyAuth", binary=KY_FLATPAK, command="kyauth", meta=None, files=None):
         """The files of an app as a build exports them."""
         return {"metadata": (meta or metadata(app_id, command)).encode(), f"files/bin/{command}": binary,
-                f"export/share/applications/{app_id}.desktop": f"[Desktop Entry]\nName={name}\nExec={command}\n".encode(),
+                f"export/share/applications/{app_id}.desktop": launcher(name, command, app_id),
+                **{f"export/share/icons/hicolor/{n}x{n}/apps/{app_id}.png": art("ky", f"icon-{n}.png") for n in (128, 192)},
                 f"export/share/dbus-1/services/{app_id}.service":
                     f"[D-BUS Service]\nName={app_id}\nExec=/app/bin/{command}\n".encode(),
                 f"export/share/metainfo/{app_id}.metainfo.xml": shop(app_id, name), **(files or {})}
@@ -106,7 +116,8 @@ class Channel(unittest.TestCase):
             command: binary, "kyauth.apparmor": source("kyauth.apparmor"),
             "push-helper.apparmor": source("push-helper.apparmor"), "push-helper": source("push-helper"),
             "push-helper.json": json.dumps({"exec": "push-helper", "app_id": f"{name}_{command}"}).encode(),
-            "kyauth.desktop": f"[Desktop Entry]\nName={title.replace('Krotri ', '')}\nExec={command}\n".encode(), **(files or {})})
+            "kyauth.png": art("ky", "click.png"),
+            "kyauth.desktop": launcher(title.replace("Krotri ", ""), command, "kyauth.png"), **(files or {})})
         path = tree.with_suffix(".click")
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(tree), str(path)], check=True, stdout=subprocess.DEVNULL)
         return str(path)
@@ -205,6 +216,22 @@ class Channel(unittest.TestCase):
                 self.refused(why, "ky", self.repo((KY, self.app(files={f"export/share/{name}": data}))))
         # Translations would be published without a look inside.
         self.refused(f"runtime/{KY}.Locale", "ky", self.repo((KY, self.app()), (f"{KY}.Locale", self.app())))
+
+    def test_names_and_icons_are_the_brands(self):
+        icon = f"export/share/icons/hicolor/128x128/apps/{KY}.png"
+        for why, files in {
+            "its icon 128x128": {icon: art("krotri", "icon-128.png")},
+            "its icons: ['128x128": {f"export/share/icons/hicolor/512x512/apps/{KY}.png": art("krotri", "icon-512.png")},
+            "its launcher says": {f"export/share/applications/{KY}.desktop": launcher("KyAuth", "kyauth", KY, "Krotri Account")},
+        }.items():
+            with self.subTest(why):
+                self.refused(why, "ky", self.repo((KY, self.app(files=files))))
+        for why, files in {
+            "its icon is not": {"kyauth.png": art("krotri", "click.png")},
+            "its launcher says": {"kyauth.desktop": launcher("KyAuth", "kyauth", "other.png")},
+        }.items():
+            with self.subTest(click=why):
+                self.refused(why, "ky", self.click(files=files))
 
     def test_a_file_that_cannot_be_read(self):  # one plain line, and not the code of a refusal
         broken = {name: self.dir / name for name in ("a.click", "b.flatpak", "c")}
