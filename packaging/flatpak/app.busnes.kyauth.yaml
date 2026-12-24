@@ -46,6 +46,8 @@ modules:
     buildsystem: cmake-ninja
     # The ctest suite, QML smoke test included, runs inside the build.
     run-tests: true
+    test-commands:
+      - $FLATPAK_BUILDER_BUILDDIR/tests/no-skips.sh flatpak $FLATPAK_BUILDER_BUILDDIR/_flatpak_build
     build-options:
       env:
         CTEST_OUTPUT_ON_FAILURE: '1'

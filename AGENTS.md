@@ -62,14 +62,19 @@ CredentialProvider) are not ported.
   `KYAUTH_REQUIRE_PQ_TLS=1` when qualifying PQ; see `docs/native-tls-evidence.md`.
   Refusals must send no HTTP bytes; weak fixtures need successful low-security
   controls. It uses the OpenSSL CLI for throwaway certificates, not live secrets.
+- `disk` puts a link, a hard link, a folder, another user's file, a file of a newer version and other things at each name
+  the app uses, and compares what is there afterwards. A new file name gets a row.
 - `disk` and `chains` spoil each disk call in turn (`tests/disk_steps.h`): it fails, it works and says no, or
   nothing is written from there on. `chains` then starts the app again and compares.
 - `two_apps` starts the built app in a home that holds v0.5.0's data (`tests/data/kyauth-0.5.0`): KyAuth
   uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, one from a release beside it
-  (`-DKYAUTH_RELEASED_APP=<program built from a release tag>`; CI builds v0.5.0), a start after a crash,
+  (`-DKYAUTH_RELEASED_APPS=<folder with v0.4.2/kyauth and v0.5.0/kyauth, built from those tags>`; CI builds both), a start after a crash,
   what a notification says while locked, and that no compiled QML reaches the user's cache.
-- CI runs CTest as an ordinary user, then `tests/no-skips.sh <build> <brand>`, which fails if a test skipped or did
-  not report. A new `QSKIP` therefore needs a reason to be in that script. As root three `controller` tests skip.
+- `tests/must-run.txt` lists every test program and test function. CI runs CTest as an ordinary user, then
+  `tests/no-skips.sh <brand> <build>`, which fails if one skipped, did not report, is missing from the list or is on it
+  and did not run. So a new, renamed or removed test changes the list, and a new `QSKIP` needs a reason to be in that
+  script. The Flatpak's own test run ends with it too, and so does `tests/test_channel.py` in the Flatpak job. Rows of
+  a test's table are not listed. As root three `controller` tests skip.
 - A test on a session bus starts through `tests/private-session.sh`, which gives it its own `XDG_RUNTIME_DIR` too.
 - `tests/test_channel.py` (needs `cmake`, `flatpak`, `ostree` and `dpkg-deb`; run by the Flatpak job) checks
   `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it

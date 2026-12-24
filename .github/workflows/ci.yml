@@ -53,24 +53,32 @@ jobs:
         if: matrix.brand == 'ky'
         with:
           persist-credentials: false
+          ref: 7578dddf08be5ca8b691ddf5a3392b4e7e7c3d6a # v0.4.2
+          path: released/v0.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.brand == 'ky'
+        with:
+          persist-credentials: false
           ref: 6bc2de2a13d2094aa9a4a7aabcd20972d7d55c19 # v0.5.0
-          path: released
+          path: released/v0.5.0
       - name: Build the released KyAuth
         if: matrix.brand == 'ky'
         run: |
-          cmake -B build-released -S released -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKYAUTH_TESTS=OFF -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
-          cmake --build build-released --target kyauth
+          for tag in v0.4.2 v0.5.0; do
+            cmake -B build-released/$tag -S released/$tag -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKYAUTH_TESTS=OFF -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
+            cmake --build build-released/$tag --target kyauth
+          done
       - name: Build
         run: |
           cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKY_BRAND=${{ matrix.brand }} -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }} \
-            -DKYAUTH_RELEASED_APP=${{ matrix.brand == 'ky' && format('{0}/build-released/kyauth', github.workspace) || '' }}
+            -DKYAUTH_RELEASED_APPS=${{ matrix.brand == 'ky' && format('{0}/build-released', github.workspace) || '' }}
           cmake --build build
       - name: Test (require OpenSSL >= 3.5 and hybrid TLS)
         env:
           KYAUTH_REQUIRE_PQ_TLS: "1"
         run: ctest --test-dir build --output-on-failure
       - name: No test was left out
-        run: tests/no-skips.sh build ${{ matrix.brand }}
+        run: tests/no-skips.sh ${{ matrix.brand }} build
       - name: Keep native TLS test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

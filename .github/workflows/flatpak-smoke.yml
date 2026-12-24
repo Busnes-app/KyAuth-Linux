@@ -67,7 +67,9 @@ jobs:
       # This repository is what a release publishes to the people who have KyAuth.
       - name: Only KyAuth may enter KyAuth's channel
         run: |
-          python3 -m unittest tests/test_channel.py
+          set -o pipefail
+          python3 -m unittest -v tests/test_channel.py 2>&1 | tee "$RUNNER_TEMP/channel.log"
+          tests/no-skips.sh channel "$RUNNER_TEMP/channel.log"
           scripts/check-channel.py ky "repo-${{ matrix.arch }}"
 
       # The app's own smoke test, inside the sandbox: loads the QML, adds an account, visits
