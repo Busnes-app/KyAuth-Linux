@@ -5,12 +5,13 @@
 
 Takes OSTree repositories from flatpak-builder, Flatpak bundles and clicks. An update replaces the app a
 person already has, so KyAuth's channel may hold nothing but KyAuth. Everything is read out of the finished
-file: the IDs, names and icons, what the program inside was built to be, and every permission. The IDs are in
+file: every file the system gets to see (launcher, bus service, shop entry, icons) must be the one this source makes
+and there may be no other, what the program inside was built to be, and every permission. The IDs are in
 packaging/app-id.json, names and icons in packaging/brand, the permissions in packaging/flatpak and
 packaging/click. It proves which app a file is and what it may reach, not what the program does with that.
 Krotri Auth has no channel yet, so nothing may be published as krotri.
 Ends with 1 when a file is refused and 2 when one cannot be read. Nothing may be published after either.
-Needs ostree for a repository, flatpak too for a bundle, and dpkg-deb for a click."""
+Needs cmake, ostree for a repository, flatpak too for a bundle, and dpkg-deb for a click."""
 
 import configparser
 import gzip
@@ -40,13 +41,23 @@ class App:
     def __init__(self, brand):
         ids = json.loads((ROOT / "packaging/app-id.json").read_text())
         self.art = ROOT / "packaging/brand" / brand
-        products = json.loads((self.art / "brand-build.json").read_text())["products"]
-        native = products["kyauth"]["native"]
-        self.comment = f"Authenticator codes and {products['kyidentity']['native']['name']} sign-in approvals"
         self.id, self.click, self.program = ids[brand], click_name(ids[brand]), PROGRAMS[brand]
-        self.name, self.label = native["name"], native["launcherLabel"]
+        self.name = json.loads((self.art / "brand-build.json").read_text())["products"]["kyauth"]["native"]["name"]
         self.folder = "kyauth" if brand == "ky" else self.id
         self.others = [n for b, i in ids.items() if b != brand for n in (i, click_name(i))]
+
+        with tempfile.TemporaryDirectory() as out:  # filled in as every build does it
+            run("cmake", f"-DKY_BRAND={brand}", f"-DKYAUTH_BRAND_OUT={out}", "-P", str(ROOT / "cmake/brand.cmake"))
+            made = {p.name: p.read_bytes() for p in Path(out).iterdir()}
+        service = (ROOT / "packaging/nura/app.service.in").read_text().replace("@KY_APP_ID@", self.id)
+        service = service.replace("@CMAKE_INSTALL_FULL_BINDIR@", "/app/bin").replace("@KY_EXECUTABLE@", self.program)
+        self.exports = {
+            f"share/applications/{self.id}.desktop": made[f"{self.id}.desktop"],
+            f"share/dbus-1/services/{self.id}.service": service.encode(),
+            f"share/metainfo/{self.id}.metainfo.xml": made[f"{self.id}.metainfo.xml"],
+            **{f"share/icons/hicolor/{n}x{n}/apps/{self.id}.png": p.read_bytes()
+               for p in self.art.glob("icon-*.png") for n in [p.stem[5:]]}}
+        self.launcher = made["kyauth.desktop"]  # the click's
 
     def identity(self, folder):
         return {"id": self.id, "click": self.click, "program": self.program, "folder": folder, "name": self.name}
@@ -111,12 +122,26 @@ def entry(path):
     return {s: dict(ini[s]) for s in ini.sections()}
 
 
-def says(launcher, *names):
-    return {n: launcher.get(n) for n in names}
-
-
 def differ(what, found, want):
     return [] if found == want else [f"{what}: {found}, not {want}"]
+
+
+def same(name, path, want):
+    """Faults of a file that must be this one, byte for byte: another reader could take a changed line another way."""
+    found = path.read_bytes() if path.is_file() else b""
+    if found == want:
+        return []
+    if name.endswith(".png"):
+        return [f"its {name} is not the one in packaging/brand"]
+    more, less = ([line for line in a.decode("utf-8", "replace").splitlines() if line.encode() not in b.splitlines()]
+                  for a, b in ((found, want), (want, found)))
+    return [f"its {name} says {more}, not {less}" if more or less else f"its {name} has its lines in another order"]
+
+
+def links(tree, *inside):
+    """Links in these places. A check would read what they lead to here, and the phone something else."""
+    return [str(p.relative_to(tree)) for p in sorted(tree.rglob("*"))
+            if p.is_symlink() and (not inside or p.relative_to(tree).parts[0] in inside)]
 
 
 def allowed():
@@ -157,25 +182,16 @@ def flatpak(repo, app):
 
 
 def app_faults(tree, app):
-    share = tree / "export/share"
+    led = links(tree, "export", "metadata")
+    if led:
+        return [f"links where only files belong: {led}"]
     faults = programs(tree, app, app.folder)
     faults += differ("its programs", sorted(p.name for p in tree.glob("files/bin/*")), [app.program])
-    faults += differ("files of another app", [p.name for p in tree.glob("export/**/*") if p.is_file()
-                                              and not p.name.startswith(app.id + ".")], [])
-    launcher = entry(share / f"applications/{app.id}.desktop").get("Desktop Entry", {})
-    faults += differ("its name", launcher.get("Name"), app.name)
-    faults += differ("it starts", launcher.get("Exec"), app.program)
-    faults += differ("its launcher says", says(launcher, "Icon", "Comment"), {"Icon": app.id, "Comment": app.comment})
-    art = {f"{p.stem[5:]}x{p.stem[5:]}/apps/{app.id}.png": p for p in app.art.glob("icon-*.png")}
-    icons = {str(p.relative_to(share / "icons/hicolor")): p for p in share.glob("icons/hicolor/**/*") if p.is_file()}
-    faults += differ("its icons", sorted(icons), sorted(art))
-    faults += [f"its icon {n} is not the one in {app.art.relative_to(ROOT)}" for n in sorted(icons.keys() & art.keys())
-               if icons[n].read_bytes() != art[n].read_bytes()]
-    faults += differ("its bus service", entry(share / f"dbus-1/services/{app.id}.service").get("D-BUS Service", {}),
-                     {"Name": app.id, "Exec": f"/app/bin/{app.program}"})
-    info = share / f"metainfo/{app.id}.metainfo.xml"
-    faults += differ("its shop entry", re.findall(r"^  <(?:id|name)>(.*)</", info.read_text() if info.is_file() else "", re.M),
-                     [app.id, app.name])
+    export = tree / "export"
+    found = {str(p.relative_to(export)): p for p in export.rglob("*") if not p.is_dir()}
+    faults += differ("its exported files", sorted(found), sorted(app.exports))
+    for name in sorted(found.keys() & app.exports.keys()):
+        faults += same(name.removeprefix("share/"), found[name], app.exports[name])
     metadata = entry(tree / "metadata")
     want, version = allowed()
     application = {k: "/".join(v.split("/")[::2]) if k in ("runtime", "sdk") else v
@@ -188,6 +204,10 @@ def app_faults(tree, app):
         found = metadata.pop(section, plain)
         faults += differ(f"[{section}]", {k: v.rstrip(";") for k, v in found.items()}, {k: v.rstrip(";") for k, v in plain.items()})
     reach = {(s, k): set(filter(None, v.split(";"))) for s, keys in metadata.items() for k, v in keys.items()}
+    # flatpak before 1.16 adds x11 to fallback-x11. Every version then opens X11 only where there is no Wayland.
+    sockets = reach.get(("Context", "sockets"), set())
+    if "fallback-x11" in sockets:
+        sockets.discard("x11")
     for key in sorted(reach.keys() | want.keys()):
         faults += differ(f"it may reach {' '.join(key)}", sorted(reach.get(key, ())), sorted(want.get(key, ())))
     return faults
@@ -207,6 +227,9 @@ def click(path, app):
         tree, control = Path(folder, "tree"), Path(folder, "control")
         run("dpkg-deb", "-x", path, str(tree))
         run("dpkg-deb", "-e", path, str(control))
+        led = links(tree) + links(control)
+        if led:
+            return [f"links where only files belong: {led}"]
         manifest = read_json(control / "manifest")
         faults = programs(tree, app, app.click)
         faults += differ("the click is", manifest.get("name"), app.click)
@@ -218,12 +241,8 @@ def click(path, app):
             found, want = read_json(tree / name), read_json(ROOT / "packaging/click" / name)
             found["policy_version"] = want["policy_version"] = ""  # the build fills it in
             faults += differ(f"{name} allows", found, want)
-        desktop = entry(tree / "kyauth.desktop").get("Desktop Entry", {})
-        faults += differ("it starts", (desktop.get("Exec"), desktop.get("Name")), (app.program, app.label))
-        faults += differ("its launcher says", says(desktop, "Icon", "Comment"), {"Icon": "kyauth.png", "Comment": app.comment})
-        icon = tree / "kyauth.png"
-        if not icon.is_file() or icon.read_bytes() != (app.art / "click.png").read_bytes():
-            faults.append(f"its icon is not {(app.art / 'click.png').relative_to(ROOT)}")
+        faults += same("kyauth.desktop", tree / "kyauth.desktop", app.launcher)
+        faults += same("kyauth.png", tree / "kyauth.png", (app.art / "click.png").read_bytes())
         faults += differ("its push helper", read_json(tree / "push-helper.json"), {"exec": "push-helper", "app_id": f"{app.click}_{app.program}"})
         return faults
 
@@ -236,7 +255,10 @@ def unreadable(path, error):
 
 
 def main(brand, files):
-    app = App(brand)
+    try:
+        app = App(brand)
+    except Exception as e:  # noqa: BLE001 - without what it should be, no file can pass
+        unreadable("cmake/brand.cmake", e)
     if brand == "krotri":  # delete this once docs/DISTRIBUTION.md's list is done
         sys.exit(f"Krotri Auth ({app.id}) cannot be published yet: it has no address and no signing key of its own. "
                  "See docs/DISTRIBUTION.md.")

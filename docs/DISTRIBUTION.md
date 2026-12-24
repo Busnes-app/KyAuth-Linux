@@ -4,7 +4,9 @@ KyAuth and Krotri Auth are two apps. Everything below is KyAuth's: its update re
 already have, so it can only ever be KyAuth. `scripts/check-channel.py` stops the release, before the
 signing key is loaded and again on the finished files, if a Flatpak or a click carries another ID or name,
 holds a program that was built to be another app, or asks for a permission its manifest does not list. A file it
-cannot read stops the release too. It also compares the names and icons with `packaging/brand`.
+cannot read stops the release too. What a package shows to the system (launcher, bus service,
+shop entry, icons) must be exactly what this source makes, with nothing added. A bundle gets its place among the
+release files only after it has passed.
 
 The check proves which app a file is and what it may reach. It does not prove what the code in it does: that rests
 on the source, its review and the build that made the file.

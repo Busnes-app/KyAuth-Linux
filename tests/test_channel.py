@@ -1,4 +1,4 @@
-"""scripts/check-channel.py against real OSTree repositories and clicks. Needs ostree and dpkg-deb:
+"""scripts/check-channel.py against real OSTree repositories and clicks. Needs cmake, flatpak, ostree and dpkg-deb:
 
     python3 -m unittest tests/test_channel.py
 
@@ -7,7 +7,6 @@ holds the built one to the same."""
 
 import gzip
 import json
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -60,17 +59,21 @@ built-extensions={app_id}.Debug
 """
 
 
-def launcher(name, command, icon, server="KyIdentity"):
-    return (f"[Desktop Entry]\nName={name}\nComment=Authenticator codes and {server} sign-in approvals\n"
-            f"Exec={command}\nIcon={icon}\n").encode()
+def filled(brand):
+    """The files cmake/brand.cmake fills in, by name."""
+    with tempfile.TemporaryDirectory() as out:
+        subprocess.run(["cmake", f"-DKY_BRAND={brand}", f"-DKYAUTH_BRAND_OUT={out}", "-P", ROOT / "cmake/brand.cmake"], check=True)
+        return {p.name: p.read_bytes() for p in Path(out).iterdir()}
+
+
+MADE = {IDS[brand]: filled(brand) for brand in IDS}
+DESKTOP, SERVICE = f"export/share/applications/{KY}.desktop", f"export/share/dbus-1/services/{KY}.service"
+METAINFO = f"export/share/metainfo/{KY}.metainfo.xml"
+LAUNCHER, CLICK_LAUNCHER = MADE[KY][f"{KY}.desktop"], MADE[KY]["kyauth.desktop"]
 
 
 def art(brand, file):
     return (ROOT / "packaging/brand" / brand / file).read_bytes()
-
-
-def shop(app_id, name):
-    return f"<component>\n  <id>{app_id}</id>\n  <name>{name}</name>\n</component>\n".encode()
 
 
 class Channel(unittest.TestCase):
@@ -79,20 +82,24 @@ class Channel(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def app(self, app_id=KY, name="KyAuth", binary=KY_FLATPAK, command="kyauth", meta=None, files=None):
+    def app(self, app_id=KY, binary=KY_FLATPAK, command="kyauth", meta=None, files=None):
         """The files of an app as a build exports them."""
         return {"metadata": (meta or metadata(app_id, command)).encode(), f"files/bin/{command}": binary,
-                f"export/share/applications/{app_id}.desktop": launcher(name, command, app_id),
+                f"export/share/applications/{app_id}.desktop": MADE[app_id][f"{app_id}.desktop"],
                 **{f"export/share/icons/hicolor/{n}x{n}/apps/{app_id}.png": art("ky", f"icon-{n}.png") for n in (128, 192)},
                 f"export/share/dbus-1/services/{app_id}.service":
                     f"[D-BUS Service]\nName={app_id}\nExec=/app/bin/{command}\n".encode(),
-                f"export/share/metainfo/{app_id}.metainfo.xml": shop(app_id, name), **(files or {})}
+                f"export/share/metainfo/{app_id}.metainfo.xml": MADE[app_id][f"{app_id}.metainfo.xml"], **(files or {})}
 
     def write(self, files):
+        """A folder with these files. Text for content is where a link leads."""
         tree = Path(tempfile.mkdtemp(dir=self.dir))
         for name, data in files.items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (tree / name).write_bytes(data)
+            if isinstance(data, str):
+                (tree / name).symlink_to(data)
+            else:
+                (tree / name).write_bytes(data)
         return tree
 
     def repo(self, *apps):
@@ -117,7 +124,7 @@ class Channel(unittest.TestCase):
             "push-helper.apparmor": source("push-helper.apparmor"), "push-helper": source("push-helper"),
             "push-helper.json": json.dumps({"exec": "push-helper", "app_id": f"{name}_{command}"}).encode(),
             "kyauth.png": art("ky", "click.png"),
-            "kyauth.desktop": launcher(title.replace("Krotri ", ""), command, "kyauth.png"), **(files or {})})
+            "kyauth.desktop": MADE[KY if name == "kyauth.busnes" else KROTRI]["kyauth.desktop"], **(files or {})})
         path = tree.with_suffix(".click")
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(tree), str(path)], check=True, stdout=subprocess.DEVNULL)
         return str(path)
@@ -140,11 +147,12 @@ class Channel(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_krotri_under_kyauths_id(self):  # what an update of an old install would have been
-        self.refused("its name: Krotri Auth", "ky", self.repo((KY, self.app(name="Krotri Auth"))))
+        self.refused(f"its applications/{KY}.desktop says ['Name=Krotri Auth'", "ky",
+                     self.repo((KY, self.app(files={DESKTOP: LAUNCHER.replace(b"KyAuth", b"Krotri Auth")}))))
         self.refused("its name: Krotri Auth", "ky", self.click(title="Krotri Auth"))
 
     def test_krotri_under_its_own_id(self):
-        krotri = self.app(KROTRI, "Krotri Auth", KROTRI_FLATPAK, "krotri-auth")
+        krotri = self.app(KROTRI, KROTRI_FLATPAK, "krotri-auth")
         self.refused("is not", "ky", self.repo((KY, self.app()), (KROTRI, krotri)))
         self.refused("not kyauth.busnes", "ky", self.click("auth.krotri", "Krotri Auth", KROTRI_CLICK, "krotri-auth"))
 
@@ -202,36 +210,76 @@ class Channel(unittest.TestCase):
                 with self.subTest(name):
                     self.refused(f"{name} allows", "ky", self.click(files={name: json.dumps(wider).encode()}))
         self.refused("its hooks", "ky", self.click(manifest={"hooks": {"other": {"apparmor": "x"}}}))
-        self.refused("it starts", "ky", self.click(files={"kyauth.desktop": b"[Desktop Entry]\nName=KyAuth\nExec=sh\n"}))
+        self.refused("kyauth.desktop says ['Exec=sh'], not ['Exec=kyauth']", "ky",
+                     self.click(files={"kyauth.desktop": CLICK_LAUNCHER.replace(b"Exec=kyauth", b"Exec=sh")}))
         self.refused("its push helper", "ky", self.click(files={"push-helper.json": b'{"exec":"push-helper","app_id":"auth.krotri_krotri-auth"}'}))
 
-    def test_another_apps_files(self):
-        self.refused("files of another app", "ky",
-                     self.repo((KY, self.app(files={f"export/share/dbus-1/services/{KROTRI}.service": b"x"}))))
-        for why, name, data in (
-                ("it starts: sh", f"applications/{KY}.desktop", b"[Desktop Entry]\nName=KyAuth\nExec=sh\n"),
-                ("its bus service", f"dbus-1/services/{KY}.service", f"[D-BUS Service]\nName={KY}\nExec=/bin/sh\n".encode()),
-                ("its shop entry", f"metainfo/{KY}.metainfo.xml", shop(KY, "Krotri Auth"))):
-            with self.subTest(why):
-                self.refused(why, "ky", self.repo((KY, self.app(files={f"export/share/{name}": data}))))
+    def test_x11_as_each_flatpak_writes_it(self):
+        meta = metadata(KY, "kyauth")
+        for sockets in ("fallback-x11;wayland;", "x11;wayland;fallback-x11;"):  # 1.16 and later, and GitHub's 1.14
+            with self.subTest(sockets):
+                code, out = self.check("ky", self.repo((KY, self.app(meta=meta.replace("wayland;fallback-x11;", sockets)))))
+                self.assertEqual(code, 0, out)
+        for sockets, found in {"x11;": "['x11']", "x11;wayland;": "['wayland', 'x11']",
+                               "x11;wayland;fallback-x11;pulseaudio;": "['fallback-x11', 'pulseaudio', 'wayland']"}.items():
+            with self.subTest(sockets):
+                self.refused(f"it may reach Context sockets: {found}, not ['fallback-x11', 'wayland']", "ky",
+                             self.repo((KY, self.app(meta=meta.replace("wayland;fallback-x11;", sockets)))))
+
+    def test_only_the_files_we_export(self):
+        for name in (f"applications/{KY}.extra.desktop", f"dbus-1/services/{KY}.extra.service", f"dbus-1/services/{KROTRI}.service",
+                     f"mime/packages/{KY}.xml", f"icons/hicolor/512x512/apps/{KY}.png"):
+            with self.subTest(name):
+                out = self.refused("its exported files: ", "ky", self.repo((KY, self.app(files={f"export/share/{name}": b"x"}))))
+                self.assertIn(f"'share/{name}'", out)
+        missing = self.app()
+        del missing[SERVICE]
+        self.refused("its exported files: ", "ky", self.repo((KY, missing)))
         # Translations would be published without a look inside.
         self.refused(f"runtime/{KY}.Locale", "ky", self.repo((KY, self.app()), (f"{KY}.Locale", self.app())))
 
-    def test_names_and_icons_are_the_brands(self):
-        icon = f"export/share/icons/hicolor/128x128/apps/{KY}.png"
-        for why, files in {
-            "its icon 128x128": {icon: art("krotri", "icon-128.png")},
-            "its icons: ['128x128": {f"export/share/icons/hicolor/512x512/apps/{KY}.png": art("krotri", "icon-512.png")},
-            "its launcher says": {f"export/share/applications/{KY}.desktop": launcher("KyAuth", "kyauth", KY, "Krotri Account")},
+    def test_no_links_where_the_system_looks(self):
+        right = self.app()
+        # The first leads to the right content, and is still a link.
+        for name, files in {
+            DESKTOP: {f"files/share/applications/{KY}.desktop": LAUNCHER, DESKTOP: f"../../../files/share/applications/{KY}.desktop"},
+            "export/share/icons/more": {"export/share/icons/more": "../../../files"},
+            "metadata": {"files/metadata": right["metadata"], "metadata": "files/metadata"},
         }.items():
-            with self.subTest(why):
-                self.refused(why, "ky", self.repo((KY, self.app(files=files))))
-        for why, files in {
-            "its icon is not": {"kyauth.png": art("krotri", "click.png")},
-            "its launcher says": {"kyauth.desktop": launcher("KyAuth", "kyauth", "other.png")},
-        }.items():
+            with self.subTest(name):
+                self.refused(f"links where only files belong: ['{name}']", "ky", self.repo((KY, self.app(files=files))))
+        whole = {n.replace("export/", "files/export/", 1): d for n, d in right.items()}
+        self.refused("links where only files belong: ['export']", "ky", self.repo((KY, {**whole, "export": "files/export"})))
+        self.refused("links where only files belong: ['kyauth.desktop']", "ky",
+                     self.click(files={"other": CLICK_LAUNCHER, "kyauth.desktop": "other"}))
+
+    def test_whole_files(self):  # a line more, a line less, and lines in another order
+        action = b"\n[Desktop Action more]\nName=More\nExec=sh\n"
+        for name, right, changes in (
+                (DESKTOP, LAUNCHER, {"'[Desktop Action more]', 'Name=More', 'Exec=sh'": LAUNCHER + action,
+                                     "['Exec=sh'], not ['Exec=kyauth']": LAUNCHER.replace(b"Exec=kyauth", b"Exec=sh"),
+                                     "['DBusActivatable=true'], not []": LAUNCHER + b"DBusActivatable=true\n",
+                                     "['Name[de]=Bank'], not []": LAUNCHER + b"Name[de]=Bank\n",
+                                     "Krotri Account sign-in": LAUNCHER.replace(b"KyIdentity", b"Krotri Account"),
+                                     "[], not ['Terminal=false']": LAUNCHER.replace(b"Terminal=false\n", b""),
+                                     "has its lines in another order": LAUNCHER + b"Exec=kyauth\n"}),
+                (SERVICE, self.app()[SERVICE], {"['Exec=/bin/sh']": f"[D-BUS Service]\nName={KY}\nExec=/bin/sh\n".encode(),
+                                                "['SystemdService=x'], not []": self.app()[SERVICE] + b"SystemdService=x\n"}),
+                (METAINFO, self.app()[METAINFO], {"<name>Krotri Auth</name>": self.app()[METAINFO].replace(b"<name>KyAuth", b"<name>Krotri Auth")})):
+            for why, data in changes.items():
+                with self.subTest(why, file=name):
+                    self.assertNotEqual(data, right)
+                    out = self.refused(why, "ky", self.repo((KY, self.app(files={name: data}))))
+                    self.assertIn(f"its {name.removeprefix('export/share/')} ", out)
+        for why, data in {"'[Desktop Action more]', 'Name=More', 'Exec=sh'": CLICK_LAUNCHER + action,
+                          "['Icon=other.png']": CLICK_LAUNCHER.replace(b"kyauth.png", b"other.png")}.items():
             with self.subTest(click=why):
-                self.refused(why, "ky", self.click(files=files))
+                self.assertIn("kyauth.desktop says", self.refused(why, "ky", self.click(files={"kyauth.desktop": data})))
+
+    def test_the_icons_are_the_brands(self):
+        self.refused("128x128/apps/app.busnes.kyauth.png is not the one in packaging/brand", "ky",
+                     self.repo((KY, self.app(files={f"export/share/icons/hicolor/128x128/apps/{KY}.png": art("krotri", "icon-128.png")}))))
+        self.refused("its kyauth.png is not the one in packaging/brand", "ky", self.click(files={"kyauth.png": art("krotri", "click.png")}))
 
     def test_a_file_that_cannot_be_read(self):  # one plain line, and not the code of a refusal
         broken = {name: self.dir / name for name in ("a.click", "b.flatpak", "c")}
@@ -244,7 +292,6 @@ class Channel(unittest.TestCase):
                 self.assertEqual(len(out.splitlines()), 1, out)
         self.refused("missing: could not be checked", "ky", self.repo((KY, self.app())), missing[2], code=2)
 
-    @unittest.skipUnless(shutil.which("flatpak"), "needs flatpak")
     def test_bundles(self):
         for binary, code, why in ((KY_FLATPAK, 0, "its program and its permissions"), (KROTRI_FLATPAK, 1, "was built to be")):
             path = str(self.dir / f"{code}.flatpak")
@@ -259,7 +306,7 @@ class Channel(unittest.TestCase):
 
     def test_krotri_has_no_channel(self):  # even a right build, until it has an address and a key
         why = "no address and no signing key"
-        self.refused(why, "krotri", self.repo((KROTRI, self.app(KROTRI, "Krotri Auth", KROTRI_FLATPAK, "krotri-auth"))))
+        self.refused(why, "krotri", self.repo((KROTRI, self.app(KROTRI, KROTRI_FLATPAK, "krotri-auth"))))
         self.refused(why, "krotri", self.click("auth.krotri", "Krotri Auth", KROTRI_CLICK, "krotri-auth"))
         self.refused(why, "krotri")
 

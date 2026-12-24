@@ -13,7 +13,7 @@
 - When the phone's storage does not confirm a change, KyAuth says so instead of calling it saved. A passcode is checked only once the attempt is recorded for certain.
 - A vault with parts from a newer version shows its codes and is not changed. What this version does not know is kept as it is.
 - Erasing a vault that is a link deletes the vault it leads to, but no other file, and names what is left.
-- The release check reads the program inside a Flatpak or click and compares every permission, the names and the icons.
+- The release check reads the program inside a Flatpak or click and compares every permission. The launcher, bus service, shop entry and icons must be exactly the ones this source makes, with nothing added.
 - A pairing code stays in its field until pairing succeeds, so a typing error can be corrected. The passcode fields are locked while the vault is being created. After too many wrong passcodes, KyAuth says its data is erased only if the file is really gone.
 - Themes follow ky-ui 0.22.0: Keystone and Damson join Matter, Forest and Nord; Ocean and Ky are retired. A saved retired theme becomes the build's default following the system.
 - New Krotri icon in Krotri Auth. The setup, lock, connect and settings pages end with the EULA and Privacy Policy links and "Krotri, built on Ky Technologies."

@@ -99,6 +99,8 @@
   KyAuth's data. Its ID is `com.krotri.auth` (owner, 2026-12-23), click `auth.krotri`, permanent from its first release.
   `scripts/check-channel.py` keeps anything but KyAuth out of KyAuth's channel (CI and release). It reads the
   finished file: `KY-APP-IDENTITY{…}` in the program (`src/app/main.cpp`), IDs, names and every permission.
+  What a package exports must be exactly the launcher, bus service, shop entry and icons this source makes, byte for
+  byte and without links. A new exported file needs a line in the check.
   A new permission needs a change in the manifest only. It also refuses
   to pass Krotri Auth for publishing until it has an address and a signing key;
   `tests/test_two_apps.cpp` starts the built app beside an old KyAuth. `tests/data/kyauth-0.5.0` was
