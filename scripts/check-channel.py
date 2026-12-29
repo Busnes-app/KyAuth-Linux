@@ -11,7 +11,9 @@ in packaging/app-id.json, names and icons in packaging/brand, the permissions in
 
 It finds a mix-up of our own builds. It does not prove what the program does, or that this source made it: whoever
 builds a program can write any identity into it. Other files, such as libraries, are only searched for the names of
-other apps and for a second identity.
+other apps and for a second identity. The list that shops read, which `flatpak build-update-repo` adds to a repository,
+may hold this app's entry and nothing else. Its icons must be the ones inside the app, which the build scales itself, so
+nobody compares those with packaging/brand.
 Krotri Auth has no channel yet, so nothing may be published as krotri.
 Ends with 1 when a file is refused and 2 when one cannot be read. Nothing may be published after either.
 Needs cmake, ostree for a repository, flatpak too for a bundle, and dpkg-deb for a click."""
@@ -25,6 +27,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,22 +186,103 @@ def allowed():
 
 
 def flatpak(repo, app):
-    """Faults of the apps in an OSTree repository."""
-    faults, found = [], 0
+    """Faults of the apps in an OSTree repository, and of the list it gives to shops."""
+    faults, icons, lists = [], {}, []
     for ref in run("ostree", f"--repo={repo}", "refs").split():
         kind, _, rest = ref.partition("/")
         owner = rest.split("/")[0]
-        if kind in ("appstream", "appstream2") or kind == "runtime" and owner == f"{app.id}.Debug":
-            continue  # the shop's list, and the debug files a release leaves out
+        if kind == "runtime" and owner == f"{app.id}.Debug":
+            continue  # the debug files, which a release leaves out
+        if kind in CATALOG:
+            lists.append((ref, kind, rest))
+            continue
         if kind != "app" or owner != app.id:
             faults.append(f"{ref} is not {app.id}")
             continue
-        found += 1
         with tempfile.TemporaryDirectory() as folder:
-            tree = Path(folder, "tree")
-            run("ostree", f"--repo={repo}", "checkout", "--user-mode", ref, str(tree))
+            tree = checkout(repo, ref, folder)
             faults += app_faults(tree, app)
-    return faults if found or faults else ["holds no app"]
+            made = tree / "files/share/app-info/icons/flatpak"
+            icons[ref] = {f"icons/{p.relative_to(made)}": p.read_bytes() for p in made.rglob("*") if p.is_file() and not p.is_symlink()}
+    for ref, kind, arch in lists:
+        with tempfile.TemporaryDirectory() as folder:
+            faults += [f"{ref}: {f}" for f in catalog_faults(checkout(repo, ref, folder), CATALOG[kind], arch, icons, app)]
+    return faults if icons or faults else ["holds no app"]
+
+
+def checkout(repo, ref, folder):
+    tree = Path(folder, "tree")
+    run("ostree", f"--repo={repo}", "checkout", "--user-mode", ref, str(tree))
+    return tree
+
+
+CATALOG = {"appstream": "appstream.xml.gz", "appstream2": "appstream.xml"}  # for old and for new versions of flatpak
+
+
+def told(component):
+    """What a shop entry says: for each kind of element, all of them in their order."""
+    said = {}
+
+    def walk(e, place):
+        said.setdefault(component[place[0]].tag, []).append(
+            (len(place), e.tag, sorted(e.attrib.items()), " ".join((e.text or "").split()), " ".join((e.tail or "").split())))
+        for n, child in enumerate(e):
+            walk(child, (*place, n))
+    for n, child in enumerate(component):
+        walk(child, (n,))
+    return said
+
+
+def shop_entry(app, arch, ref):
+    """What the build and flatpak make of our metainfo and launcher."""
+    want = ET.fromstring(app.exports[f"share/metainfo/{app.id}.metainfo.xml"])
+    want.remove(want.find("metadata_license"))
+    for length in want.iterfind("requires/display_length[@compare='ge']"):
+        del length.attrib["compare"]  # the default
+    for release in want.iterfind("releases/release"):
+        day = datetime.strptime(release.attrib.pop("date"), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        release.attrib.update(type="stable", timestamp=str(int(day.timestamp())))
+    for size in ("64", "128"):
+        ET.SubElement(want, "icon", type="cached", width=size, height=size).text = f"{app.id}.png"
+    ET.SubElement(want, "icon", type="stock").text = app.id
+    keywords = ET.SubElement(want, "keywords")
+    for word in re.search(rb"^Keywords=(.*);$", app.exports[f"share/applications/{app.id}.desktop"], re.M)[1].decode().split(";"):
+        ET.SubElement(keywords, "keyword").text = word
+    version = allowed()[1]
+    ET.SubElement(want, "bundle", type="flatpak", runtime=f"org.kde.Platform/{arch}/{version}", sdk=f"org.kde.Sdk/{arch}/{version}").text = ref
+    return want
+
+
+def catalog_faults(tree, name, arch, icons, app):
+    """Faults of the list of apps for one processor. `icons` are those inside each app of this repository."""
+    refs = [ref for ref in icons if ref.split("/")[2] == arch]
+    if len(refs) != 1:
+        return [f"it is for {len(refs)} apps in this repository, not for one"]
+    found = {str(p.relative_to(tree)): p for p in tree.rglob("*") if p.is_symlink() or not p.is_dir()}
+    # The only links flatpak makes: another name for each folder of icons.
+    faults = [f"{n} leads to {os.readlink(p)}" for n, p in sorted(found.items())
+              if p.is_symlink() and (n, os.readlink(p)) not in {(f"icons/flatpak/{s}", f"../{s}") for s in ("64x64", "128x128")}]
+    files = {n: p.read_bytes() for n, p in found.items() if not p.is_symlink()}
+    data = files.pop(name, b"")
+    data = gzip.decompress(data) if name.endswith(".gz") else data
+    if b"<!" in data:
+        return faults + [f"{name} has a comment or a declaration, which flatpak never writes"]
+    root = ET.fromstring(data)
+    entries = list(root)
+    faults += differ("its list is", (root.tag, root.get("origin"), sorted(root.attrib)), ("components", "flatpak", ["origin", "version"]))
+    if len(entries) > 1:
+        faults.append(f"{name} lists {[e.findtext('id') for e in entries]}, not {app.id} alone")
+    for entry_found in entries:
+        want = shop_entry(app, arch, refs[0])
+        faults += differ("its entry is a", (entry_found.tag, entry_found.attrib), (want.tag, want.attrib))
+        a, b = told(entry_found), told(want)
+        for kind in sorted(a.keys() | b.keys()):
+            faults += differ(f"its <{kind}>", a.get(kind), b.get(kind))
+    inside = icons[refs[0]] if entries else {}
+    for n in sorted(files.keys() | inside.keys()):
+        if files.get(n) != inside.get(n):
+            faults.append(f"its {n} is not the one in {refs[0]}")
+    return faults
 
 
 def app_faults(tree, app):

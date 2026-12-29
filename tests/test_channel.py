@@ -5,11 +5,14 @@
 The programs in them are stand-ins that hold what a built one does; `identity` in tests/test_two_apps.cpp
 holds the built one to the same."""
 
+import calendar
 import gzip
 import json
+import re
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -79,6 +82,15 @@ def filled(brand):
 MADE = {IDS[brand]: filled(brand) for brand in IDS}
 DESKTOP, SERVICE = f"export/share/applications/{KY}.desktop", f"export/share/dbus-1/services/{KY}.service"
 METAINFO = f"export/share/metainfo/{KY}.metainfo.xml"
+# What appstreamcli makes of our metainfo in a build. wrong_bundle.py has the real one.
+SHOP_ENTRY = re.sub(rb"date=\"([-0-9]+)\"", lambda m: b'type="stable" timestamp="%d"' % calendar.timegm(time.strptime(m[1].decode(), "%Y-%m-%d")),
+                    MADE[KY][f"{KY}.metainfo.xml"])
+for old, new in ((b"<component ", b'<components version="1.0"><component '), (b"<metadata_license>CC0-1.0</metadata_license>", b""), (b' compare="ge"', b""),
+                 (b"</component>", f"""<icon type="cached" width="64" height="64">{KY}.png</icon>
+<icon type="cached" width="128" height="128">{KY}.png</icon><icon type="stock">{KY}</icon><keywords><keyword>TOTP</keyword>
+<keyword>2FA</keyword><keyword>OTP</keyword><keyword>MFA</keyword><keyword>authenticator</keyword></keywords></component></components>""".encode())):
+    assert SHOP_ENTRY.count(old) == 1, old
+    SHOP_ENTRY = SHOP_ENTRY.replace(old, new)
 LAUNCHER, CLICK_LAUNCHER = MADE[KY][f"{KY}.desktop"], MADE[KY]["kyauth.desktop"]
 
 
@@ -121,6 +133,22 @@ class Channel(unittest.TestCase):
                 subprocess.run(["ostree", f"--repo={path}", "commit", f"--branch={ref}", f"--tree=dir={self.write(files)}"],
                                check=True, stdout=subprocess.DEVNULL)
         return str(path)
+
+    def shop(self, change=None, name="appstream2", icon=b"scaled", **files):
+        """A repository after `flatpak build-update-repo`, with what a build puts into the app for shops. `change` gets a
+        folder with the list for shops, which is then put in the place of the real one."""
+        info = "files/share/app-info/"
+        repo = self.repo((KY, self.app(files={
+            f"{info}xmls/{KY}.xml.gz": gzip.compress(SHOP_ENTRY), f"{info}icons/flatpak/64x64/{KY}.png": icon,
+            f"{info}icons/flatpak/128x128/{KY}.png": icon * 2, **files})))
+        subprocess.run(["flatpak", "build-update-repo", repo], check=True, stdout=subprocess.DEVNULL)
+        if change:
+            tree = Path(tempfile.mkdtemp(dir=self.dir)) / "tree"
+            subprocess.run(["ostree", f"--repo={repo}", "checkout", "--user-mode", "--force-copy", f"{name}/x86_64", tree], check=True)
+            change(tree)
+            subprocess.run(["ostree", f"--repo={repo}", "commit", f"--branch={name}/x86_64", f"--tree=dir={tree}"],
+                           check=True, stdout=subprocess.DEVNULL)
+        return repo
 
     def click(self, name="kyauth.busnes", title="KyAuth", binary=KY_CLICK, command="kyauth", manifest=None, files=None):
         def source(part):
@@ -315,6 +343,65 @@ class Channel(unittest.TestCase):
         self.refused("128x128/apps/app.busnes.kyauth.png is not the one in packaging/brand", "ky",
                      self.repo((KY, self.app(files={f"export/share/icons/hicolor/128x128/apps/{KY}.png": art("krotri", "icon-128.png")}))))
         self.refused("its kyauth.png is not the one in packaging/brand", "ky", self.click(files={"kyauth.png": art("krotri", "click.png")}))
+
+    def test_the_list_for_shops(self):
+        repo = self.shop()
+        refs = subprocess.run(["ostree", f"--repo={repo}", "refs"], check=True, capture_output=True, text=True).stdout.split()
+        self.assertLessEqual({"appstream/x86_64", "appstream2/x86_64"}, set(refs))
+        listed = subprocess.run(["ostree", f"--repo={repo}", "cat", "appstream2/x86_64", "/appstream.xml"], check=True, capture_output=True).stdout
+        self.assertIn(KY.encode(), listed)  # or the test would prove nothing
+        code, out = self.check("ky", repo)
+        self.assertEqual(code, 0, out)
+        bare = self.repo((KY, self.app()))  # nothing for shops in the app: an empty list
+        subprocess.run(["flatpak", "build-update-repo", bare], check=True, stdout=subprocess.DEVNULL)
+        code, out = self.check("ky", bare)
+        self.assertEqual(code, 0, out)
+
+    def test_nothing_else_in_the_list_for_shops(self):
+        def text(old, new):
+            def change(tree):
+                for name, read, write in (("appstream.xml", bytes, bytes), ("appstream.xml.gz", gzip.decompress, gzip.compress)):
+                    if (tree / name).exists():
+                        data = read((tree / name).read_bytes())
+                        self.assertIn(old, data)
+                        (tree / name).write_bytes(write(data.replace(old, new)))
+            return change
+
+        def file(name, data):
+            def change(tree):
+                (tree / name).unlink(missing_ok=True)
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).symlink_to(data) if isinstance(data, str) else (tree / name).write_bytes(data)
+            return change
+        other = f"<component type='desktop-application'><id>{KROTRI}</id></component></components>".encode()
+        icon = f"icons/64x64/{KY}.png"
+        for why, change in {
+            f"lists ['{KY}', '{KROTRI}'], not {KY} alone": text(b"</components>", other),
+            "its <id>": text(f"<id>{KY}".encode(), f"<id>{KROTRI}".encode()),
+            "its <name>": text(b"<name>KyAuth", b"<name>Krotri Auth"),
+            "its <launchable>": text(b"kyauth.desktop</launchable>", b"kyauth.extra.desktop</launchable>"),
+            "its <url>": text(b"<url type=\"homepage\">https://github.com/", b"<url type=\"homepage\">https://example.com/"),
+            "its <bundle>": text(b"app/app.busnes.kyauth/x86_64/master", b"app/app.busnes.kyauth/x86_64/other"),
+            "its <screenshots>": text(b"</component>", b"<screenshots/></component>"),
+            "its entry is a": text(b"desktop-application", b"addon"),
+            "its list is": text(b'origin="flatpak"', b'origin="other"'),
+            "has a comment or a declaration": text(b"<components", b"<!-- x --><components"),
+            f"its {icon} is not the one in": file(icon, art("krotri", "icon-128.png")),
+            f"its icons/64x64/{KROTRI}.png is not": file(f"icons/64x64/{KROTRI}.png", b"scaled"),
+            "its more.xml is not": file("more.xml", b"x"),
+            f"{icon} leads to ../128x128/{KY}.png": file(icon, f"../128x128/{KY}.png"),
+            "icons/flatpak/64x64 leads to ../128x128": file("icons/flatpak/64x64", "../128x128"),
+        }.items():
+            for name in ("appstream", "appstream2"):
+                with self.subTest(why, ref=name):
+                    self.assertIn(f"{name}/x86_64: ", self.refused(why, "ky", self.shop(change, name)))
+        self.refused("is not the one in", "ky", self.shop(lambda tree: (tree / icon).unlink()))
+        self.refused("could not be checked", "ky", self.shop(text(b"</components>", b"")), code=2)
+        # A list for a processor without an app, and a branch that only sounds like a list.
+        repo, tree = self.shop(), self.write({"appstream.xml": b"<components version='0.8' origin='flatpak'/>"})
+        for ref, why in (("appstream2/aarch64", "it is for 0 apps"), ("appstream3/x86_64", f"appstream3/x86_64 is not {KY}")):
+            subprocess.run(["ostree", f"--repo={repo}", "commit", f"--branch={ref}", f"--tree=dir={tree}"], check=True, stdout=subprocess.DEVNULL)
+            self.refused(why, "ky", repo)
 
     def test_a_file_that_cannot_be_read(self):  # one plain line, and not the code of a refusal
         broken = {name: self.dir / name for name in ("a.click", "b.flatpak", "c")}

@@ -5,7 +5,8 @@
 
 Unpacks KyAuth's, makes one change, and packs it again. Packed again unchanged it must pass, so that a refusal
 is about the change. Krotri Auth's must be whole too, only not for this channel. Nothing is installed. The Flatpak
-job runs it on what it built. Needs what the check needs."""
+job runs it on what it built. The list for shops that flatpak makes of KyAuth's is checked the same way. Needs what
+the check needs."""
 
 import importlib.util
 import json
@@ -34,6 +35,24 @@ def unpack(bundle, work):
     ref = run("ostree", f"--repo={work}/repo", "refs").strip()
     run("ostree", f"--repo={work}/repo", "checkout", "--user-mode", "--force-copy", ref, work / "tree")
     return ref, work / "tree"
+
+
+def shop_list(repo, arch, work, app_id):
+    """The list for shops, as this machine's flatpak and appstream write it for the real app, and with a change."""
+    run("flatpak", "build-update-repo", repo)
+    lists = [r for r in run("ostree", f"--repo={repo}", "refs").split() if r.startswith("appstream")]
+    if sorted(lists) != [f"appstream/{arch}", f"appstream2/{arch}"]:
+        sys.exit(f"FAILED: the lists for shops are {lists}")
+    for changed in (None, *lists):
+        if changed:
+            tree = work / changed.replace("/", "-")
+            run("ostree", f"--repo={repo}", "checkout", "--user-mode", "--force-copy", changed, tree)
+            (tree / "icons/more.png").write_bytes(b"x")
+            run("ostree", f"--repo={repo}", "commit", f"--branch={changed}", "--subject=test", f"--tree=dir={tree}")
+        faults = check_channel.flatpak(repo, check_channel.App("ky"))
+        if bool(faults) != bool(changed) or any("icons/more.png" not in f for f in faults) or changed and not any(f.startswith(changed + ":") for f in faults):
+            sys.exit("\n".join([f"FAILED: the list for shops, changed: {changed}", *faults]))
+        print(f"ok: the list for shops with {app_id}, changed: {changed}: {faults}")
 
 
 def main(own, theirs):
@@ -79,6 +98,8 @@ def main(own, theirs):
                 if done.returncode != code or any(w not in done.stdout + done.stderr for w in why):
                     sys.exit(f"FAILED: {name}, {file.name}: {done.returncode}\n{done.stdout}{done.stderr}")
                 print(f"ok: {name}: {(done.stdout + done.stderr).strip()}")
+            if name == "unchanged":
+                shop_list(repo, arch, work, app_id)
             for path in changed:
                 if right[path] is None:
                     path.unlink()

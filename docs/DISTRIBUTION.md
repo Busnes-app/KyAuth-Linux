@@ -6,7 +6,8 @@ signing key is loaded and again on the finished files, if a Flatpak or a click c
 starts a program that says it was built to be another app, or asks for a permission its manifest does not list. It reads
 that from the one file the package starts, which must be an ELF program, and refuses a package in which any other file
 says it too. A file it cannot read stops the release as well. What a package shows to the system (launcher, bus service,
-shop entry, icons) must be exactly what this source makes, with nothing added. A bundle gets its place among the
+shop entry, icons) must be exactly what this source makes, with nothing added. The list of apps that a repository
+gives to shops may hold this one app only. A bundle gets its place among the
 release files only after it has passed.
 
 The check finds a mix-up of our own builds, and shows what a package may reach. It does not prove who built the program
