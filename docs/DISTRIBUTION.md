@@ -1,5 +1,32 @@
 # Distribution
 
+KyAuth and Krotri Auth are two apps. Everything below is KyAuth's: its update replaces the app people
+already have, so it can only ever be KyAuth. `scripts/check-channel.py` stops the release, before the
+signing key is loaded and again on the finished files, if a Flatpak or a click carries another ID or name,
+starts a program that says it was built to be another app, or asks for a permission its manifest does not list. It reads
+that from the one file the package starts, which must be an ELF program, and refuses a package in which any other file
+says it too. A file it cannot read stops the release as well. What a package shows to the system (launcher, bus service,
+shop entry, icons) must be exactly what this source makes, with nothing added. The list of apps that a repository
+gives to shops may hold this one app only. A bundle gets its place among the
+release files only after it has passed.
+
+The check finds a mix-up of our own builds, and shows what a package may reach. It does not prove who built the program
+or what it does: anyone can build a program that says it is KyAuth. That rests on the source, its review and the build
+that made the file.
+
+**Krotri Auth has no release yet.** Its ID is `com.krotri.auth`, and `auth.krotri` for the Ubuntu Touch
+click. It can never change after the first release: updates, data folders and push registrations hang on
+it. Still missing before that release:
+
+1. An address for its own Flatpak repository.
+2. A signing key of its own, never KyAuth's.
+3. Its own release workflow, which runs `scripts/check-channel.py krotri` on what it publishes. Until the
+   address and the key exist that command refuses everything; the change that adds them removes the refusal.
+4. For sign-in requests on Ubuntu Touch, a KyIdentity that can send to `auth.krotri_krotri-auth` as well as
+   to KyAuth ([push contract](push-contract.md)). Codes work without it.
+
+## KyAuth
+
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which makes two installables:
 
 | Platform | Installable | Updates |
@@ -15,7 +42,7 @@ install updates from the repository like a remote install does.
 
 1. Bump `project(kyauth VERSION …)` in `CMakeLists.txt`.
 2. Add a `<release version="…" date="…"/>` at the top of `<releases>` in
-   `packaging/nura/app.busnes.kyauth.metainfo.xml.in`.
+   `packaging/nura/app.metainfo.xml.in`.
 3. Merge, then tag: `git tag v<version> && git push origin v<version>`.
 
 The workflow refuses a tag that does not match both, before anything is published: the

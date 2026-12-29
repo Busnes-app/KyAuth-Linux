@@ -30,6 +30,7 @@ struct HybridKey {
 
 inline constexpr char kHybridPushResponseLabel[] = "kyidentity/1/push-response";
 inline constexpr char kHybridPushTokenLabel[] = "kyidentity/1/push-token-refresh";
+inline constexpr char kHybridDeviceRevokeLabel[] = "kyidentity/1/device-revoke";
 
 bool hybridSigAvailable();
 std::optional<HybridKey> generateHybridSig();

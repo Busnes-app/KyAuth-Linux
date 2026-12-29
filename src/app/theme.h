@@ -1,8 +1,10 @@
 #pragma once
 
+#include "disk.h"
+
 #include <QColor>
 #include <QObject>
-#include <QSettings>
+
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -80,6 +82,7 @@ public:
 
 signals:
     void changed();
+    void notSaved(const ky::Result &why); // the choice holds until the app ends
 
 private slots:
     void portalSettingChanged(const QString &ns, const QString &key, const QDBusVariant &value);
@@ -87,7 +90,7 @@ private slots:
 private:
     void save();
 
-    QSettings m_settings;
+    QString m_file; // theme.ini
     ky::theme::Choice m_choice;
     bool m_systemDark = false;
 };

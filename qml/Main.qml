@@ -59,7 +59,8 @@ ApplicationWindow {
 
     Loader {
         anchors.fill: parent
-        sourceComponent: controller.state === "setup" ? setupPage
+        sourceComponent: controller.state === "blocked" ? blockedPage
+                       : controller.state === "setup" ? setupPage
                        : controller.state === "locked" ? lockPage : mainPage
     }
 
@@ -584,7 +585,7 @@ ApplicationWindow {
         }
         Timer {
             id: noticeTimer // restarted for every new notice
-            interval: 8000
+            interval: Math.max(8000, controller.notice.length * 80) // time to read it
             onTriggered: controller.clearNotice()
         }
     }
@@ -618,6 +619,18 @@ ApplicationWindow {
     // ---- Setup and lock -----------------------------------------------------------------------
 
     Component {
+        id: blockedPage
+        Scrolling {
+            fill: true
+            Brand { Layout.topMargin: 24; Layout.bottomMargin: 8 }
+            Title { text: qsTr("%1 cannot open").arg(controller.brandName); font.pixelSize: 26 }
+            Body { objectName: "blocked"; text: controller.blocked; color: win.ink }
+            Item { Layout.fillHeight: true }
+            LegalFooter {}
+        }
+    }
+
+    Component {
         id: setupPage
         Scrolling {
             fill: true
@@ -630,12 +643,15 @@ ApplicationWindow {
             }
             Field {
                 id: pass1
+                objectName: "newPasscode"
+                enabled: !controller.busy // the vault gets what was typed before
                 placeholderText: qsTr("Passcode (6 or more characters)")
                 echoMode: TextInput.Password
                 onAccepted: pass2.forceActiveFocus()
             }
             Field {
                 id: pass2
+                enabled: pass1.enabled
                 placeholderText: qsTr("Repeat passcode")
                 echoMode: TextInput.Password
                 onAccepted: create.clicked()
@@ -919,8 +935,32 @@ ApplicationWindow {
                         }
                     }
 
+                    Status {
+                        objectName: "readOnly"
+                        visible: controller.readOnly
+                        kind: "warning"
+                        word: qsTr("Codes only: nothing can be changed")
+                    }
+                    Body {
+                        visible: controller.readOnly
+                        text: controller.readOnlyWhy
+                    }
+
+                    Status {
+                        objectName: "unreadableAccounts"
+                        visible: controller.unreadableAccounts > 0
+                        kind: "warning"
+                        word: controller.unreadableAccounts === 1 ? qsTr("1 account cannot be read")
+                                                                  : qsTr("%1 accounts cannot be read").arg(controller.unreadableAccounts)
+                    }
+                    Body {
+                        visible: controller.unreadableAccounts > 0
+                        text: qsTr("Still in the vault, unchanged. If you installed an older %1, install the newest one. "
+                                   + "Otherwise set up two-step verification again with the account provider.").arg(controller.brandName)
+                    }
+
                     Card {
-                        visible: controller.accounts.length === 0
+                        visible: controller.accounts.length === 0 && controller.unreadableAccounts === 0 && !controller.readOnly
                         Title { text: qsTr("No accounts yet"); font.pixelSize: 18 }
                         Body { text: qsTr("Tap + to add your first account.") }
                     }
@@ -1050,12 +1090,32 @@ ApplicationWindow {
                             filled: true
                             onClicked: win.page = "connect"
                         }
+                        Status {
+                            visible: controller.unpairOpen
+                            kind: "warning"
+                            word: qsTr("Unpairing not confirmed")
+                        }
+                        Body {
+                            visible: controller.unpairOpen
+                            text: qsTr("%1 did not confirm that it removed this phone. Try again, or look in your account there.").arg(controller.pairing.server || "")
+                        }
                         Pill {
                             visible: controller.pairing.server !== undefined
-                            text: qsTr("Unpair")
+                            objectName: "unpairButton"
+                            text: controller.unpairOpen ? qsTr("Try again") : qsTr("Unpair")
                             danger: true
-                            onClicked: confirmation.ask(qsTr("Unpair this device? Sign-in requests will stop arriving here."),
+                            enabled: !controller.busy
+                            onClicked: confirmation.ask(qsTr("Unpair this phone? Sign-in requests stop arriving here, and the server is asked to remove it."),
                                                    qsTr("Unpair"), function () { controller.unpair() })
+                        }
+                        Pill {
+                            objectName: "forgetButton"
+                            visible: controller.unpairOpen
+                            text: qsTr("Remove from this phone only")
+                            danger: true
+                            enabled: !controller.busy
+                            onClicked: confirmation.ask(qsTr("Remove from this phone only? If your account still needs this phone, you can't sign in with it any more. Make sure you have another way in."),
+                                                   qsTr("Remove"), function () { controller.forgetPairing() })
                         }
                         RowLayout {
                             spacing: 10
@@ -1296,7 +1356,7 @@ ApplicationWindow {
                         fieldName: "pairCode"
                         pasteName: "pairPaste"
                         placeholder: qsTr("Pairing code")
-                        onAccepted: pairButton.clicked()
+                        onAccepted: if (pairButton.enabled) pairButton.clicked()
                     }
                     Pill {
                         id: pairButton
@@ -1305,7 +1365,7 @@ ApplicationWindow {
                         text: qsTr("Pair")
                         filled: !controller.qrScanner
                         enabled: !controller.busy && pairPaste.field.text.length > 0
-                        onClicked: { win.askToPair(pairPaste.field.text); pairPaste.field.text = "" }
+                        onClicked: win.askToPair(pairPaste.field.text) // the code stays until paired: it may only need a correction
                     }
                     BusyIndicator { running: controller.busy; visible: running; Layout.alignment: Qt.AlignHCenter }
                     Item { Layout.fillHeight: true }

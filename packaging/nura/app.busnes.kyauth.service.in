@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=app.busnes.kyauth
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/kyauth

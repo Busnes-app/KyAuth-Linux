@@ -43,11 +43,23 @@ is saved, for QR and PIN pairing alike. The reply carries no username, so the ap
 unchanged (`pinCode` + `userId`, no header). Golden vector: `tests/test_protocol.cpp`
 (`pairingProofVector`).
 
+## Ending a pairing
+
+"Unpair" sends `POST /api/notifications/native/devices/{deviceId}/revoke` with `issuedAt` (ms) and
+`signature`: the device key over `kyidentity-device-revoke-v1|<origin>|<deviceId>|<issuedAt>` (hybrid keys
+under the label `kyidentity/1/device-revoke`). The phone keeps the pairing until the server says yes:
+
+- 2xx: the server removed the phone. It says so again when the request is repeated.
+- 409 with `"error":"required_factor"`: the account needs this phone to sign in, so it stays paired.
+- Anything else, or no answer: still paired, because the account may need this phone. The app offers to try again,
+  or to remove the pairing from this phone only, with a warning. Requests keep arriving until then.
+
 ## Delivery
 
 Both transports carry the same plaintext: the flat all-string JSON object Android receives
 (`type`, `title`, `body`, `challengeId`, `deviceId`, `deviceUserId`, `purpose`,
-`expiresAtEpochMs`, `devicePlatform`). Both encrypt it with RFC 8291 `aes128gcm` to the device's
+`expiresAtEpochMs`, `devicePlatform`, and from newer servers `username`). The app drops a push with any other
+member, so a server that adds one needs an app that knows it first. Both encrypt it with RFC 8291 `aes128gcm` to the device's
 `pushP256dh`/`pushAuth`. No plaintext path exists.
 
 - `unifiedpush`: WebPush POST to the endpoint, as on the existing branch.
@@ -75,5 +87,7 @@ Both transports carry the same plaintext: the flat all-string JSON object Androi
   `replace_tag` makes a newer request replace a pending one, so ignored requests cannot reach
   the service's pending limit. The serialized `data` stays at or under 4096 bytes (the UBports
   `MaxUnicastPayload`). The notification text is fixed and carries no user, server or challenge details. The `appid` is
-  server configuration, never device input. UBports sees only ciphertext, the token and the
+  server configuration, never device input. A server names one app, KyAuth by default, and a token is
+  only good for the app that got it. Krotri Auth's `appid` is `auth.krotri_krotri-auth`, so on Ubuntu Touch it needs a
+  server set to that one, or a KyIdentity that can serve both. UBports sees only ciphertext, the token and the
   timing.

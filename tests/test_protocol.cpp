@@ -80,6 +80,17 @@ private slots:
         QVERIFY(!pushResponseMessage(o, QString(), d, challenge("login"), true, QStringLiteral("42")));
     }
 
+    // The string KyIdentity's own test holds (internal/mfa/push_target_test.go).
+    void deviceRevokeMessages()
+    {
+        const QString o = QStringLiteral("https://id.example.com");
+        QCOMPARE(*deviceRevokeMessage(o, QStringLiteral("d-456"), 1791331200000),
+                 QByteArray("kyidentity-device-revoke-v1|https://id.example.com|d-456|1791331200000"));
+        QVERIFY(!deviceRevokeMessage(o, QStringLiteral("d|456"), 1));
+        QVERIFY(!deviceRevokeMessage(o, {}, 1));
+        QVERIFY(!deviceRevokeMessage({}, QStringLiteral("d-456"), 1));
+    }
+
     void pushTokenMessages()
     {
         const QString o = QStringLiteral("https://id.example.com");
@@ -111,6 +122,16 @@ private slots:
         QVERIFY(!parseChallenge("{\"a\":{\"b\":\"c\"}}", d, u, now));
         QVERIFY(!parseChallenge("not json", d, u, now));
         QVERIFY(!parseChallenge(push(now + 1000).replace("mfa_challenge", "other"), d, u, now));
+    }
+
+    // Everything docs/push-contract.md names may be there. One member more, and it is another message.
+    void unknownFieldsAreRefused()
+    {
+        const QString d = QStringLiteral("d-456"), u = QStringLiteral("u-123");
+        const auto with = [](const char *more) { return push(2000).replace("{", QByteArray("{") + more + ","); };
+        QVERIFY(parseChallenge(with("\"username\":\"alice\""), d, u, 1000));
+        for (const char *more : {"\"later\":\"x\"", "\"later\":1", "\"Purpose\":\"login\"", "\"purpose \":\"login\"", "\"\":\"\"", "\"username\":1"})
+            QVERIFY2(!parseChallenge(with(more), d, u, 1000), more);
     }
 
     void pairingQr()

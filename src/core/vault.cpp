@@ -1,9 +1,10 @@
 #include "vault.h"
+#include "form.h"
+#include "keepjson.h"
 
-#include <QFile>
 #include <QJsonDocument>
-#include <QSaveFile>
 #include <QSet>
+#include <cerrno>
 #include <utility>
 
 namespace ky {
@@ -28,19 +29,20 @@ struct Header {
     ScryptParams params;
     QByteArray salt;
     QByteArray sealed;
+    QByteArray file;
 };
 
 // Everything that can fail before a passcode is involved.
-std::optional<Header> readHeader(const QString &path)
+std::optional<Header> readHeader(const Content &c)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
+    if (c.what != Content::Fine)
         return std::nullopt;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    if (o.value(QStringLiteral("v")).toInt() != 1)
-        return std::nullopt;
-    const QJsonObject kdf = o.value(QStringLiteral("kdf")).toObject();
     Header h;
+    h.file = c.bytes;
+    const QJsonObject o = QJsonDocument::fromJson(h.file).object();
+    const QJsonObject kdf = o.value(QStringLiteral("kdf")).toObject();
+    if (o.value(QStringLiteral("v")).toInt() != 1 || kdf.value(QStringLiteral("alg")).toString() != QLatin1String("scrypt"))
+        return std::nullopt;
     h.params.n = quint64(kdf.value(QStringLiteral("n")).toDouble());
     h.params.r = quint32(kdf.value(QStringLiteral("r")).toInt());
     h.params.p = quint32(kdf.value(QStringLiteral("p")).toInt());
@@ -84,8 +86,8 @@ int retryDelaySeconds(int failures)
     return failures < 0 ? 0 : delays[qMin(failures, 4)];
 }
 
-std::optional<Vault> Vault::create(const QString &path, const QString &passcode, const ScryptParams &params,
-                                   const QJsonObject &data)
+std::optional<Vault> Vault::make(const QString &path, const QString &passcode, const ScryptParams &params,
+                                 const QJsonObject &data)
 {
     Vault v;
     v.data = data;
@@ -93,7 +95,16 @@ std::optional<Vault> Vault::create(const QString &path, const QString &passcode,
     v.m_params = params;
     v.m_salt = randomBytes(16);
     v.m_key = scrypt(passcode.toUtf8(), v.m_salt, params);
-    if (v.m_key.isEmpty() || !v.save())
+    if (v.m_key.isEmpty())
+        return std::nullopt;
+    return v;
+}
+
+std::optional<Vault> Vault::create(const QString &path, const QString &passcode, const ScryptParams &params,
+                                   const QJsonObject &data)
+{
+    auto v = make(path, passcode, params, data);
+    if (!v || !v->save())
         return std::nullopt;
     return v;
 }
@@ -108,7 +119,7 @@ std::optional<Vault> Vault::open(const QString &path, const QString &passcode)
 
 std::optional<Vault> Vault::derive(const QString &path, const QString &passcode)
 {
-    const auto h = readHeader(path);
+    const auto h = readHeader(readFile(path, kVaultLimit, true));
     if (!h)
         return std::nullopt;
     Vault v;
@@ -116,6 +127,7 @@ std::optional<Vault> Vault::derive(const QString &path, const QString &passcode)
     v.m_params = h->params;
     v.m_salt = h->salt;
     v.m_sealed = h->sealed;
+    v.m_file = h->file;
     v.m_key = scrypt(passcode.toUtf8(), v.m_salt, v.m_params);
     if (v.m_key.isEmpty())
         return std::nullopt;
@@ -128,42 +140,58 @@ bool Vault::unseal()
     if (!plain)
         return false;
     data = QJsonDocument::fromJson(*plain).object();
-    plain->fill(0);
+    m_plain = *std::move(plain);
     return true;
 }
 
-bool Vault::readable(const QString &path) { return readHeader(path).has_value(); }
+bool Vault::readable(const QString &path) { return readable(readFile(path, kVaultLimit, true)); }
 
-bool Vault::save() const
+bool Vault::readable(const Content &file) { return readHeader(file).has_value(); }
+
+bool Vault::tooLarge(const QString &path) { return readFile(path, kVaultLimit, true).tooLarge; }
+
+bool Vault::unchanged() const
 {
-    QByteArray plain = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    const QByteArray sealed = aesGcmSeal(m_key, kAad, plain);
+    const Content c = readFile(m_path, m_file.size(), true);
+    return c.what == Content::Fine && c.bytes == m_file;
+}
+
+bool Vault::known() const
+{
+    return fits(data, vaultForm()) && fits(QJsonDocument::fromJson(m_file).object(), vaultHeaderForm());
+}
+
+Result Vault::save(const std::shared_ptr<Owner> &owner)
+{
+    QByteArray plain = keepJson(data, m_plain);
+    QJsonObject o = QJsonDocument::fromJson(m_file).object();
+    if (m_file.isEmpty())
+        o = {{QStringLiteral("v"), 1},
+             {QStringLiteral("kdf"), QJsonObject{{QStringLiteral("alg"), QStringLiteral("scrypt")},
+                                                 {QStringLiteral("n"), double(m_params.n)},
+                                                 {QStringLiteral("r"), int(m_params.r)},
+                                                 {QStringLiteral("p"), int(m_params.p)},
+                                                 {QStringLiteral("salt"), QString::fromLatin1(m_salt.toBase64())}}}};
+    o.insert(QStringLiteral("data"), QString::fromLatin1(aesGcmSeal(m_key, kAad, plain).toBase64()));
+    const QByteArray file = keepJson(o, m_file);
+    // Never write what the next start would refuse to read.
+    const Result result = file.size() > kVaultLimit ? Result{Result::No, EFBIG}
+                                                    : writeFile(m_path, file, {owner, m_file.isEmpty() ? nullptr : &m_file});
+    if (result) {
+        m_file = file;
+        m_plain.swap(plain);
+    }
     plain.fill(0);
-    const QJsonObject o{
-        {QStringLiteral("v"), 1},
-        {QStringLiteral("kdf"), QJsonObject{{QStringLiteral("alg"), QStringLiteral("scrypt")},
-                                            {QStringLiteral("n"), double(m_params.n)},
-                                            {QStringLiteral("r"), int(m_params.r)},
-                                            {QStringLiteral("p"), int(m_params.p)},
-                                            {QStringLiteral("salt"), QString::fromLatin1(m_salt.toBase64())}}},
-        {QStringLiteral("data"), QString::fromLatin1(sealed.toBase64())}};
-    return writeFileAtomic(m_path, QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return result;
 }
 
 void Vault::clearKey()
 {
     m_key.fill(0);
     m_key.clear();
+    m_plain.fill(0);
+    m_plain.clear();
     data = {};
-}
-
-bool writeFileAtomic(const QString &path, const QByteArray &bytes)
-{
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly))
-        return false;
-    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    return f.write(bytes) == bytes.size() && f.commit();
 }
 
 } // namespace ky

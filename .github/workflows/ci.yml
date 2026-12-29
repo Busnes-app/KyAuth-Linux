@@ -48,14 +48,37 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build g++ libssl-dev dbus-daemon ${{ matrix.packages }}
+      # KyAuth as people have it, to run beside this one on the same data (tests/test_two_apps.cpp).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.brand == 'ky'
+        with:
+          persist-credentials: false
+          ref: 7578dddf08be5ca8b691ddf5a3392b4e7e7c3d6a # v0.4.2
+          path: released/v0.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.brand == 'ky'
+        with:
+          persist-credentials: false
+          ref: 6bc2de2a13d2094aa9a4a7aabcd20972d7d55c19 # v0.5.0
+          path: released/v0.5.0
+      - name: Build the released KyAuth
+        if: matrix.brand == 'ky'
+        run: |
+          for tag in v0.4.2 v0.5.0; do
+            cmake -B build-released/$tag -S released/$tag -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKYAUTH_TESTS=OFF -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
+            cmake --build build-released/$tag --target kyauth
+          done
       - name: Build
         run: |
-          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKY_BRAND=${{ matrix.brand }} -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }}
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKY_BRAND=${{ matrix.brand }} -DQT_DIR=/usr/lib/x86_64-linux-gnu/cmake/${{ matrix.qt_package }} \
+            -DKYAUTH_RELEASED_APPS=${{ matrix.brand == 'ky' && format('{0}/build-released', github.workspace) || '' }}
           cmake --build build
       - name: Test (require OpenSSL >= 3.5 and hybrid TLS)
         env:
           KYAUTH_REQUIRE_PQ_TLS: "1"
         run: ctest --test-dir build --output-on-failure
+      - name: No test was left out
+        run: tests/no-skips.sh ${{ matrix.brand }} build
       - name: Keep native TLS test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -74,7 +97,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-no-binaries.sh
-      - name: Release names match packaging/brand/krotri/brand-build.json
+      - name: Release names match packaging/brand/ky/brand-build.json
         run: python3 -I scripts/brand.py --check
       - name: Install Clickable
         run: pip install --user --require-hashes -r .github/requirements/clickable.txt
@@ -83,6 +106,10 @@ jobs:
         env:
           CLICKABLE_DOCKER_COMMAND: docker
         run: ~/.local/bin/clickable build --arch arm64 --accept-review-errors
+      - name: The click is KyAuth
+        run: |
+          command -v cmake || { sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake; }
+          scripts/check-channel.py ky build/aarch64-linux-gnu/app/*.click
 
   # libFuzzer (ASan+UBSan) over the text a QR scan or paste hands the app: otpauth:// links
   # and KyIdentity pairing codes (fuzz/). Replays the seed corpus, then fuzzes for a minute.

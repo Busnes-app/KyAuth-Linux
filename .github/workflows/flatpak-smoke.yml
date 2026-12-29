@@ -23,7 +23,7 @@ jobs:
           - arch: aarch64
             runs_on: ubuntu-24.04-arm
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,10 +39,11 @@ jobs:
 
       - name: Validate metadata
         run: |
-          for brand in krotri ky; do
+          for brand in ky krotri; do
+            id=$(jq -r ".$brand" packaging/app-id.json)
             cmake -DKY_BRAND=$brand -DKYAUTH_BRAND_OUT="$RUNNER_TEMP/$brand" -P cmake/brand.cmake
-            appstreamcli validate --no-net "$RUNNER_TEMP/$brand/app.busnes.kyauth.metainfo.xml"
-            desktop-file-validate "$RUNNER_TEMP/$brand/app.busnes.kyauth.desktop"
+            appstreamcli validate --no-net "$RUNNER_TEMP/$brand/$id.metainfo.xml"
+            desktop-file-validate "$RUNNER_TEMP/$brand/$id.desktop"
           done
 
       # Flathub's CDN drops pulls now and then; flatpak install resumes, so retry it.
@@ -63,6 +64,14 @@ jobs:
       - name: Build and export
         run: flatpak-builder --user --force-clean --repo="repo-${{ matrix.arch }}" build-flatpak "$MANIFEST"
 
+      # This repository is what a release publishes to the people who have KyAuth.
+      - name: Only KyAuth may enter KyAuth's channel
+        run: |
+          set -o pipefail
+          python3 -m unittest -v tests/test_channel.py 2>&1 | tee "$RUNNER_TEMP/channel.log"
+          tests/no-skips.sh channel "$RUNNER_TEMP/channel.log"
+          scripts/check-channel.py ky "repo-${{ matrix.arch }}"
+
       # The app's own smoke test, inside the sandbox: loads the QML, adds an account, visits
       # every page and locks; any Qt warning fails it. No session bus, so Qt's portal lookups
       # cannot add warnings of their own.
@@ -71,16 +80,32 @@ jobs:
           env -u DBUS_SESSION_BUS_ADDRESS timeout 60 flatpak-builder --run build-flatpak "$MANIFEST" \
             env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software kyauth --smoke-test
 
+      # It gets its name only once it has passed.
       - name: Build unsigned bundle
         run: |
+          mkdir unchecked
           flatpak build-bundle --arch="${{ matrix.arch }}" "repo-${{ matrix.arch }}" \
-            "kyauth-${{ matrix.arch }}.flatpak" "$APP_ID" \
+            "unchecked/kyauth-${{ matrix.arch }}.flatpak" "$APP_ID" \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          scripts/check-channel.py ky "unchecked/kyauth-${{ matrix.arch }}.flatpak"
+          mv "unchecked/kyauth-${{ matrix.arch }}.flatpak" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-bundle-${{ matrix.arch }}-${{ github.sha }}
           path: kyauth-${{ matrix.arch }}.flatpak
           if-no-files-found: error
+
+      # Krotri Auth is not published. It is built to see that the check knows it, and that it cannot pass as
+      # KyAuth. Once, because the check does not depend on the processor.
+      - name: Krotri Auth and changed packages are refused
+        if: matrix.arch == 'x86_64'
+        run: |
+          id=$(jq -r .krotri packaging/app-id.json)
+          cd "$RUNNER_TEMP"
+          flatpak-builder --user --state-dir=krotri-state --repo=krotri-repo krotri-app "krotri/$id.yaml"
+          flatpak build-bundle krotri-repo krotri.flatpak "$id"
+          cd "$GITHUB_WORKSPACE"
+          tests/wrong_bundle.py "kyauth-${{ matrix.arch }}.flatpak" "$RUNNER_TEMP/krotri.flatpak"
 
       # tar, uncompressed: OSTree objects are already compressed, and tar keeps the layout.
       - name: Pack OSTree repo

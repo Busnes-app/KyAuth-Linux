@@ -2,6 +2,11 @@
 #pragma once
 #define KY_BRAND_KROTRI @KY_BRAND_KROTRI@
 #define KY_BRAND_NAME "@KY_BRAND_NAME@"
+// This app's own on the system: another brand's build shares none of them. See cmake/brand.cmake.
+#define KY_APP_ID "@KY_APP_ID@"
+#define KY_CLICK_NAME "@KY_CLICK_NAME@"
+#define KY_EXECUTABLE "@KY_EXECUTABLE@"
+#define KY_DATA_DIR "@KY_DATA_DIR@"
 #define KY_IDENTITY_NAME "@KY_IDENTITY_NAME@"
 #define KY_DEFAULT_PAIR "@KY_DEFAULT_PAIR@"
 #define KY_OPERATOR_LINE "@KY_OPERATOR_LINE@"

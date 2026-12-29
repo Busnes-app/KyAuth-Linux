@@ -1,5 +1,7 @@
 #pragma once
 
+#include "brand.h"
+
 #include <QDBusContext>
 #include <QObject>
 #include <QVariantMap>
@@ -10,7 +12,7 @@ class UnifiedPush : public QObject, protected QDBusContext {
     Q_CLASSINFO("D-Bus Interface", "org.unifiedpush.Connector2")
 
 public:
-    static constexpr const char *kService = "app.busnes.kyauth";
+    static constexpr const char *kService = KY_APP_ID;
 
     explicit UnifiedPush(QObject *parent = nullptr);
     // Claims the bus name and registers `token` with a distributor. Emits failed() when impossible.

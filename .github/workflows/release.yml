@@ -4,6 +4,9 @@
 # - Nura: a signed Flatpak repository on gh-pages, so `flatpak update` works, plus signed
 #   bundles on the release that update from it.
 #
+# This is KyAuth's channel: an update replaces the app people already have. Krotri Auth is another app
+# with its own ID and must never be published here; scripts/check-channel.py refuses it.
+#
 # CI builds and smoke-tests both Flatpak architectures on pull requests; only tags publish here.
 # The signing key reaches the publish job alone, never a build job.
 
@@ -91,7 +94,7 @@ jobs:
       - name: Install Flatpak and OSTree
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak ostree
+          sudo apt-get install -y --no-install-recommends flatpak ostree cmake
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -104,6 +107,10 @@ jobs:
       - name: Unpack OSTree repos
         run: |
           for arch in x86_64 aarch64; do tar -xf "repo-$arch.tar"; done
+
+      # Before the signing key is there.
+      - name: Only KyAuth may enter KyAuth's channel
+        run: scripts/check-channel.py ky repo-x86_64 repo-aarch64 ./*.click
 
       - name: Import signing key
         env:
@@ -182,7 +189,7 @@ jobs:
                 "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo "$ref"
             done
           done
-          flatpak build-update-repo --title="Krotri Auth" --generate-static-deltas --prune --prune-depth=3 \
+          flatpak build-update-repo --title="KyAuth" --generate-static-deltas --prune --prune-depth=3 \
             --gpg-import=_site/kyauth.gpg \
             "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME" _site/repo
 
@@ -198,22 +205,30 @@ jobs:
           fi
           {
             echo "[Flatpak Repo]"
-            echo "Title=Krotri Auth"
+            echo "Title=KyAuth"
             echo "Url=$PAGES_URL/repo/"
             echo "Homepage=https://github.com/${{ github.repository }}"
-            echo "Comment=Authenticator codes and Krotri Account sign-in approvals"
+            echo "Comment=Authenticator codes and KyIdentity sign-in approvals"
             echo "GPGKey=$(base64 -w0 < _site/kyauth.gpg)"
           } > _site/kyauth.flatpakrepo
           sed "s|@PAGES_URL@|$PAGES_URL|g; s|@REPOSITORY@|${{ github.repository }}|g" \
             packaging/flatpak/site/index.html.in > _site/index.html
           touch _site/.nojekyll # serve the OSTree repo byte for byte
           # --repo-url and --gpg-keys make a bundle install updatable from the signed repo.
+          mkdir unchecked
           for arch in x86_64 aarch64; do
-            flatpak build-bundle --arch="$arch" _site/repo "kyauth-$arch.flatpak" "$APP_ID" \
+            flatpak build-bundle --arch="$arch" _site/repo "unchecked/kyauth-$arch.flatpak" "$APP_ID" \
               --repo-url="$PAGES_URL/repo/" --gpg-keys=_site/kyauth.gpg \
               --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
               "${GPG_SIGN_ARGS[@]}" --gpg-homedir="$GNUPGHOME"
           done
+
+      # Again on the files people get: the merged repository and the bundles made from it,
+      # which get their place only once they have passed.
+      - name: The finished files are KyAuth
+        run: |
+          scripts/check-channel.py ky _site/repo unchecked/kyauth-*.flatpak
+          mv unchecked/kyauth-*.flatpak .
 
       - name: Destroy signing key
         if: always()

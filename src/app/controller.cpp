@@ -1,4 +1,6 @@
 #include "controller.h"
+#include "form.h"
+#include "keepjson.h"
 #include "unifiedpush.h"
 
 #include <QClipboard>
@@ -7,6 +9,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,11 +18,13 @@
 #include <QRegularExpression>
 #include <QSslCertificate>
 #include <QSslConfiguration>
+#include <QSet>
 #include <QSslSocket>
 #include <QSysInfo>
 #include <QThread>
 #include <QUrlQuery>
 #include <QUuid>
+#include <cerrno>
 
 using namespace ky;
 
@@ -80,10 +85,34 @@ PushCredential pushFrom(const QJsonValue &v)
             o.value(QStringLiteral("p256dh")).toString(), o.value(QStringLiteral("auth")).toString()};
 }
 
+// The accounts this version can read, with their place in the list. An ID that is there twice gets a new one
+// here, so that removing or copying one never means the other.
+struct Listed {
+    int at;
+    TotpEntry entry;
+};
+QList<Listed> readable(const QJsonArray &list)
+{
+    QList<Listed> out;
+    QSet<QString> ids;
+    QHash<QString, int> next; // where to go on counting for an ID that is there many times
+    for (int i = 0; i < list.size(); ++i) {
+        auto e = TotpEntry::fromJson(list.at(i).toObject());
+        if (!e)
+            continue;
+        const QString id = e->id;
+        while (ids.contains(e->id))
+            e->id = id + QLatin1Char('#') + QString::number(next[id] = next.value(id, 1) + 1);
+        ids.insert(e->id);
+        out.append({i, *e});
+    }
+    return out;
+}
+
 } // namespace
 
-Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject *parent)
-    : QObject(parent), m_dir(dataDir), m_kdf(kdf)
+Controller::Controller(const QString &dataDir, const ScryptParams &kdf, std::shared_ptr<Owner> owner, QObject *parent)
+    : QObject(parent), m_dir(dataDir), m_owner(std::move(owner)), m_kdf(kdf)
 {
     // Install before this dedicated manager can create any pooled connection.
     connect(&m_net, &QNetworkAccessManager::encrypted, this, [](QNetworkReply *reply) {
@@ -96,22 +125,43 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject 
             if (!tlsCertificateKeyAllowed(cert.toDer()))
                 return reply->abort();
     });
-    QDir().mkpath(m_dir);
+    makeFolder(m_dir); // when it fails, the owner says why
+    if (!m_owner)
+        m_owner = Owner::watch(m_dir);
+    if (m_owner->state() != Owner::Held) { // nothing is read, and every action wants another state
+        m_state = QStringLiteral("blocked");
+        return;
+    }
     QFile::setPermissions(m_dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const Result vault = finishTaken(vaultPath(), true);
+    if (vault.what == Result::Beside)
+        say(tr("%1 was stopped in the middle of a change and found two vaults. It uses the one in its place and kept the other "
+               "here: %2. That one may hold accounts that are missing now.").arg(brandName(), vault.where), "warning");
+    finishTaken(statePath());
     loadState();
-    m_state = QFile::exists(m_dir + QStringLiteral("/vault.json")) ? QStringLiteral("locked") : QStringLiteral("setup");
+    m_state = vaultThere() ? QStringLiteral("locked") : QStringLiteral("setup");
     m_pushStatus = tr("Starting push…");
 
     m_ticker.setInterval(1000);
     connect(&m_ticker, &QTimer::timeout, this, [this] {
+        if (!ours())
+            return;
         if (m_challenge && m_challenge->expiresAtMs <= nowMs())
             clearChallenge();
         if (m_lastFailureMs > nowMs()) { // the clock went back: count the delay from now
             m_lastFailureMs = nowMs();
-            saveState();
+            m_stateUnsaved = true;
+        }
+        if (m_stateUnsaved && nowMs() >= m_stateRetryMs) {
+            const Result r = saveState();
+            m_stateUnsaved = r.what != Result::Yes;
+            // It is there, only not confirmed: no reason to write to a bad disk every second.
+            m_stateRetryMs = r.what == Result::Unsure ? nowMs() + 60000 : 0;
         }
         for (auto it = m_answered.begin(); it != m_answered.end();)
             it = it.value() <= nowMs() ? m_answered.erase(it) : std::next(it);
+        if (!m_challenge && m_vault) // expired, so nothing more to answer
+            m_unsure.clear();
         emit tick();
     });
     m_ticker.start();
@@ -121,6 +171,49 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, QObject 
         if (s != Qt::ApplicationActive)
             lock();
     });
+}
+
+bool Controller::vaultThere() const
+{
+    for (const QString &path : {vaultPath(), takenName(vaultPath())}) // the disk may not have put it back yet
+        if (const QFileInfo f(path); f.exists() || f.isSymLink())
+            return true;
+    return false;
+}
+
+bool Controller::ours()
+{
+    if (m_owner->holds())
+        return true;
+    if (m_state != QLatin1String("blocked")) {
+        m_ticker.stop();
+        lock();
+        m_pending.clear();
+        clearNotice();
+        setState(QStringLiteral("blocked"));
+    }
+    return false;
+}
+
+QString Controller::blocked() const
+{
+    if (m_owner->state() == Owner::Held)
+        return {};
+    if (m_owner->state() == Owner::Lost)
+        return tr("%1 stopped, because its lock file or its data folder was deleted or replaced while it was open. Another copy of "
+                  "%1 may have done that and may be using your vault. Close every copy of %1, then start it again. Nothing was "
+                  "changed here since.").arg(brandName());
+    if (m_owner->inTheWay() == QDir::cleanPath(m_dir))
+        return tr("%1's data folder is a link, and %1 does not follow it: it could lead to another app's data. Nothing was opened or "
+                  "changed. If you made the link, put the folder itself in its place: %2.").arg(brandName(), m_owner->inTheWay());
+    if (m_owner->state() == Owner::Running)
+        return tr("%1 is already open, perhaps still in the version before an update. Close it or restart the phone, "
+                  "then start %1 again. Nothing was opened here.").arg(brandName());
+    if (!m_owner->inTheWay().isEmpty())
+        return tr("%1 needs a lock file here, but this is something else, so it was left alone: %2. Look at it, and move it "
+                  "away if %1 is not running. Nothing was opened or changed.").arg(brandName(), m_owner->inTheWay());
+    return tr("%1 could not lock its data folder, so it did not open your vault: two copies at work could lose your "
+              "codes. Nothing was changed. %2").arg(brandName(), diskProblem({Result::No, m_owner->error()}));
 }
 
 bool Controller::ubuntuTouch() const
@@ -149,25 +242,89 @@ bool Controller::qrScanner() const
 
 // ---- state.json ---------------------------------------------------------------------------
 
+Content Controller::readState(QJsonObject *o)
+{
+    Content c = readFile(statePath(), kStateLimit, false);
+    *o = QJsonDocument::fromJson(c.bytes).object();
+    QJsonObject known; // more than this is kept when the file is written
+    for (const char *name : {"failures", "lastFailureMs", "unifiedPushToken", "pushToken"})
+        if (o->contains(QLatin1String(name)))
+            known.insert(QLatin1String(name), o->value(QLatin1String(name)));
+    // Nothing of ours in it and something else: it is another file, whatever its name.
+    const bool object = c.bytes.isEmpty() || (QJsonDocument::fromJson(c.bytes).isObject() && (o->isEmpty() || !known.isEmpty()));
+    if (c.what == Content::Fine && (!c.own || !object || !fits(known, stateForm())))
+        c.what = Content::Refused;
+    return c;
+}
+
 void Controller::loadState()
 {
-    QFile f(m_dir + QStringLiteral("/state.json"));
-    if (!f.open(QIODevice::ReadOnly))
+    QJsonObject o;
+    const Content c = readState(&o);
+    m_stateRefused = c.what == Content::Refused;
+    if (c.what != Content::Fine || c.bytes == m_stateFile)
         return;
-    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    m_failures = o.value(QStringLiteral("failures")).toInt();
-    m_lastFailureMs = qint64(o.value(QStringLiteral("lastFailureMs")).toDouble());
+    m_stateFile = c.bytes;
+    m_failures = qBound(0, o.value(QStringLiteral("failures")).toInt(), int(kWipeAfterFailures));
+    m_lastFailureMs = qint64(qBound(0.0, o.value(QStringLiteral("lastFailureMs")).toDouble(), 9e15));
     m_upToken = o.value(QStringLiteral("unifiedPushToken")).toString();
     m_latestToken = o.value(QStringLiteral("pushToken")).toString();
 }
 
-bool Controller::saveState() const
+Result Controller::saveState()
 {
-    const QJsonObject o{{QStringLiteral("failures"), m_failures},
-                        {QStringLiteral("lastFailureMs"), double(m_lastFailureMs)},
-                        {QStringLiteral("unifiedPushToken"), m_upToken},
-                        {QStringLiteral("pushToken"), m_latestToken}};
-    return writeFileAtomic(m_dir + QStringLiteral("/state.json"), QJsonDocument(o).toJson(QJsonDocument::Compact));
+    QJsonObject o;
+    const Content now = readState(&o); // what is there now, with everything a newer version may keep in it
+    m_stateRefused = now.what == Content::Refused;
+    if (m_stateRefused)
+        return {Result::InTheWay, 0, statePath()};
+    o.insert(QStringLiteral("failures"), m_failures);
+    o.insert(QStringLiteral("lastFailureMs"), double(m_lastFailureMs));
+    o.insert(QStringLiteral("unifiedPushToken"), m_upToken);
+    o.insert(QStringLiteral("pushToken"), m_latestToken);
+    const QByteArray file = keepJson(o, now.bytes);
+    const Result r = file.size() > kStateLimit
+        ? Result{Result::No, EFBIG}
+        : writeFile(statePath(), file, {m_owner, now.what == Content::Missing ? nullptr : &now.bytes});
+    if (r)
+        m_stateFile = file;
+    return r;
+}
+
+void Controller::keepState()
+{
+    m_stateUnsaved = saveState().what != Result::Yes;
+    m_stateRetryMs = 0;
+}
+
+QString Controller::diskProblem(const Result &r) const
+{
+    const int error = r.error;
+    if (r.what == Result::InTheWay && r.where == statePath())
+        return tr("%1 counts wrong passcodes in this file, but cannot tell what is in it, so it was left alone: %2. If a newer %1 "
+                  "wrote it, install the newest one. Otherwise move the file away.").arg(brandName(), r.where);
+    if (r.what == Result::InTheWay)
+        return tr("This is not a file that %1 made, so it was left alone: %2. Look at it, and move it away if you do not need it.")
+            .arg(brandName(), r.where);
+    if (error == EFBIG)
+        return tr("It would become larger than %1 can read.").arg(brandName());
+    if (error == ENOSPC || error == EDQUOT)
+        return tr("The storage is full. Free some and try again.");
+    if (error == 0)
+        return tr("%1's data folder is in use by another copy of %1, or was replaced. Close every copy and start %1 again.")
+            .arg(brandName());
+    return tr("The phone's storage reports an error: %1. Restart the phone and try again. If it stays, the storage "
+              "may be failing: copy the folder %2 to another device.").arg(qt_error_string(error), m_dir);
+}
+
+void Controller::saySaved(const Result &r, const QString &text, const char *kind)
+{
+    if (r.what == Result::Unsure)
+        return say(tr("%1 The change is saved, but a loss of power could undo it. %2").arg(text, diskProblem(r)), "warning");
+    if (r.what == Result::Beside)
+        return say(tr("%1 But another copy of %2 saved the vault in the same moment. What it saved was kept here: %3. It may hold "
+                      "accounts that are missing now. Close that copy.").arg(text, brandName(), r.where), "warning");
+    say(text, kind);
 }
 
 // ---- lock ---------------------------------------------------------------------------------
@@ -183,22 +340,23 @@ int Controller::retryIn() const
 
 void Controller::createPasscode(const QString &passcode, const QString &confirm)
 {
-    if (m_state != QLatin1String("setup") || m_busy)
+    if (m_state != QLatin1String("setup") || m_busy || !ours())
         return;
     const QString problem = passcodeProblem(passcode);
     if (!problem.isEmpty())
         return say(problem);
     if (passcode != confirm)
         return say(tr("The passcodes do not match."));
-    // A new vault starts with every attempt, saved before the vault exists, so a count left by
-    // an erased or deleted vault can never carry over.
-    m_failures = 0;
-    m_lastFailureMs = 0;
-    if (!saveState())
-        return say(tr("Could not save %1's state. Free some storage and try again.").arg(brandName()));
+    loadState();
+    if (m_stateRefused)
+        return say(tr("Could not create the vault. %1").arg(diskProblem({Result::InTheWay, 0, statePath()})));
+    if (vaultThere()) { // it came back while this page was open: never write over it
+        setState(QStringLiteral("locked"));
+        return say(tr("There is already a vault here. Unlock it with its own passcode."), "warning");
+    }
     setBusy(true);
     QPointer<Controller> self(this);
-    const QString path = m_dir + QStringLiteral("/vault.json");
+    const QString path = vaultPath();
     const ScryptParams kdf = m_kdf;
     const quint64 epoch = m_epoch;
     QThread *t = QThread::create([self, path, passcode, kdf, epoch] {
@@ -206,13 +364,35 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
                                {QStringLiteral("pushKey"), keyJson(generateP256())},
                                {QStringLiteral("pushAuth"), QString::fromLatin1(randomBytes(16).toBase64())},
                                {QStringLiteral("totp"), QJsonArray()}};
-        auto v = Vault::create(path, passcode, kdf, data);
+        auto v = Vault::make(path, passcode, kdf, data);
         QMetaObject::invokeMethod(qGuiApp, [self, v, epoch]() mutable {
             if (!self)
                 return;
             self->setBusy(false);
             if (!v)
-                return self->say(tr("Could not create the vault."));
+                return self->say(tr("Could not create the vault. Close other apps to free memory and try again."));
+            if (!self->ours())
+                return v->clearKey();
+            // A new vault starts with every attempt, saved for certain before the vault exists, so a count
+            // left by an erased or deleted vault can never carry over.
+            const int failuresBefore = std::exchange(self->m_failures, 0);
+            const qint64 lastFailureBefore = std::exchange(self->m_lastFailureMs, 0);
+            Result r = self->saveState();
+            const bool ready = r.what == Result::Yes;
+            if (ready)
+                r = v->save(self->m_owner);
+            if (!ready || !r) {
+                v->clearKey();
+                self->m_failures = failuresBefore;
+                self->m_lastFailureMs = lastFailureBefore;
+                self->keepState();
+                if (r.what != Result::Taken)
+                    return self->say(tr("Could not create the vault. %1").arg(self->diskProblem(r)));
+                self->setState(QStringLiteral("locked")); // it appeared while the key was being made
+                return self->say(tr("There is already a vault here. Unlock it with its own passcode."), "warning");
+            }
+            if (r.what == Result::Unsure)
+                self->saySaved(r, tr("Created the vault."));
             if (self->m_epoch != epoch) { // left the foreground meanwhile
                 v->clearKey();
                 return self->setState(QStringLiteral("locked"));
@@ -226,10 +406,17 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
 
 void Controller::unlock(const QString &passcode)
 {
-    if (m_state != QLatin1String("locked") || m_busy || retryIn() > 0)
+    if (m_state != QLatin1String("locked") || m_busy || retryIn() > 0 || !ours())
         return;
-    const QString path = m_dir + QStringLiteral("/vault.json");
+    loadState(); // a copy that was still running may have counted
+    if (m_stateRefused)
+        return say(tr("The passcode was not checked and not counted. %1").arg(diskProblem({Result::InTheWay, 0, statePath()})));
+    if (retryIn() > 0)
+        return emit tick();
+    const QString path = vaultPath();
     // A file that cannot be read never gets as far as a passcode check, so it is never counted.
+    finishTaken(path);
+    m_unknownFile.clear();
     if (!Vault::readable(path)) {
         m_vaultUnreadable = true;
         emit tick();
@@ -251,32 +438,56 @@ void Controller::unlock(const QString &passcode)
             if (!v)
                 return self->say(tr("Could not check the passcode, so it was not counted. "
                                     "Close other apps to free memory and try again."));
-            if (self->m_epoch != epoch) { // left the foreground meanwhile: unlock again
+            if (!self->ours() || self->m_epoch != epoch) { // or left the foreground meanwhile: unlock again
                 v->clearKey();
                 return;
             }
-            // Count the attempt before checking it, so killing the app cannot skip the count.
+            if (!v->unchanged()) {
+                v->clearKey();
+                return self->say(tr("The vault changed meanwhile, so the passcode was not checked. Try again."), "warning");
+            }
+            // Count the attempt before checking it, so killing the app cannot skip the count. Nor may a loss
+            // of power, so a count the disk did not confirm is not enough.
             const int failuresBefore = self->m_failures;
             const qint64 lastFailureBefore = self->m_lastFailureMs;
             ++self->m_failures;
             self->m_lastFailureMs = nowMs();
-            if (!self->saveState()) {
+            const Result counted = self->saveState();
+            if (counted.what != Result::Yes) {
                 self->m_failures = failuresBefore; // not checked, so not counted
                 self->m_lastFailureMs = lastFailureBefore;
+                if (counted) // take it back, or trying again and again would add up to an erase
+                    self->keepState();
                 v->clearKey();
                 emit self->tick();
-                return self->say(tr("Could not record the attempt, so the passcode was not checked. Free some storage and try again."));
+                return self->say(tr("The passcode was not checked and not counted, because the attempt could not be recorded. %1")
+                                     .arg(self->diskProblem(counted)));
             }
             if (v->unseal()) {
-                self->m_failures = 0;
-                self->m_lastFailureMs = 0;
-                self->saveState();
+                // Not open before the disk has the reset for certain. Otherwise a restart brings back the wrong
+                // passcodes before this one, and the next wrong one could erase the vault.
+                if (const Result reset = self->resetFailures(); reset.what != Result::Yes) {
+                    v->clearKey();
+                    emit self->tick();
+                    return self->say(tr("The passcode is right, but %1 stays locked, because the count of wrong passcodes could not be "
+                                        "reset for certain. Until it is, those before still count after a restart. Try again. %2")
+                                         .arg(self->brandName(), self->diskProblem(reset)));
+                }
+                if (v->data.isEmpty()) { // the right passcode, but no vault inside: saving would write over it
+                    v->clearKey();
+                    self->m_vaultUnreadable = true;
+                    self->m_unknownFile = v->file();
+                    emit self->tick();
+                    return self->say(tr("The passcode is right, but this %1 cannot read what the vault holds. Nothing was "
+                                        "changed. Install the newest %1.").arg(self->brandName()));
+                }
                 return self->onUnlocked(*v);
             }
             v->clearKey();
             if (self->m_failures >= kWipeAfterFailures) {
-                self->wipe();
-                return self->say(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()));
+                self->wipe(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()), "danger",
+                           [was = v->file()](const Content &c) { return c.what == Content::Fine && c.bytes == was; });
+                return;
             }
             emit self->tick();
             self->say(tr("Wrong passcode. %n attempt(s) left before %1 erases its data.", nullptr,
@@ -287,9 +498,21 @@ void Controller::unlock(const QString &passcode)
     t->start();
 }
 
+Result Controller::resetFailures()
+{
+    m_failures = 0;
+    m_lastFailureMs = 0;
+    const Result r = saveState();
+    m_stateUnsaved = r.what != Result::Yes; // the ticker tries again
+    m_stateRetryMs = 0;
+    return r;
+}
+
 void Controller::onUnlocked(Vault vault)
 {
     m_vault = std::move(vault);
+    m_linked = QFileInfo(vaultPath()).isSymLink();
+    m_readOnly = m_linked || !m_vault->known() || !fits(QJsonDocument::fromJson(m_stateFile).object(), stateForm());
     setState(QStringLiteral("unlocked"));
     emit pairingChanged();
     const QList<QByteArray> pending = std::exchange(m_pending, {});
@@ -305,6 +528,7 @@ void Controller::lock()
     if (m_vault)
         m_vault->clearKey();
     m_vault.reset();
+    m_readOnly = m_linked = false;
     if (m_challenge && m_pending.size() < 8)
         m_pending.prepend(m_challengeBody); // re-checked, expiry included, on unlock
     clearChallenge();
@@ -318,46 +542,116 @@ void Controller::lock()
 
 QString Controller::unreadableNotice() const
 {
+    if (Vault::tooLarge(vaultPath()))
+        return tr("The vault file is larger than %1 MB, more than %2 ever writes, so it was not read. The passcode was not checked "
+                  "and nothing was changed.").arg(kVaultLimit >> 20).arg(brandName());
     return tr("Could not read the vault file, so the passcode was not checked and nothing was erased. "
               "If you installed an older %1, install the newest one. Otherwise erase %1 and start over.").arg(brandName());
 }
 
 void Controller::eraseUnreadable()
 {
-    if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable)
+    if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable || !ours())
         return;
-    wipe();
-    if (QFile::exists(m_dir + QStringLiteral("/vault.json")))
-        return say(tr("Could not erase the vault file. Check the storage and try again."));
-    say(tr("%1 erased its data.").arg(brandName()), "info");
+    finishTaken(vaultPath());
+    if (m_unknownFile.isEmpty() && Vault::readable(vaultPath())) { // its storage is back
+        m_vaultUnreadable = false;
+        emit tick();
+        return say(tr("The vault can be read again, so nothing was erased. Unlock it."), "warning");
+    }
+    wipe(tr("%1 erased its data.").arg(brandName()), "info", [was = m_unknownFile](const Content &c) {
+        return was.isEmpty() ? !Vault::readable(c) : c.what == Content::Fine && c.bytes == was;
+    });
 }
 
-void Controller::wipe()
+bool Controller::wipe(const QString &done, const char *kind, const SameVault &same)
 {
+    lock();
+    // First what may fail: until the vault is gone, the count of wrong passcodes and the rest stay.
+    const Removal vault = removeVault(vaultPath(), m_owner, same);
+    if (vault.what == Result::Changed) { // the count stays too: it goes on for the vault that is there now
+        m_vaultUnreadable = false;
+        m_unknownFile.clear();
+        say(tr("Another copy of %1 saved the vault in the same moment, so that vault was not erased. Close that copy, then "
+               "unlock %1.").arg(brandName()), "warning");
+        emit tick();
+        return false;
+    }
+    if (!vault) {
+        say(tr("Could not erase the vault file. %1").arg(diskProblem({vault.what, vault.error, vault.where.isEmpty() ? vaultPath() : vault.where})));
+        emit tick();
+        return false;
+    }
     if (m_up)
         m_up->unregister();
-    lock();
-    QFile::remove(m_dir + QStringLiteral("/vault.json"));
-    QFile::remove(m_dir + QStringLiteral("/state.json"));
+    // If a loss of power could bring the vault back, its count of wrong passcodes has to be there.
+    QJsonObject o;
+    bool stateLeft = false;
+    if (vault.what == Result::Yes) {
+        const Content state = readState(&o);
+        stateLeft = state.what == Content::Refused || (state.what == Content::Fine && !removePlain(statePath(), m_owner));
+        if (!stateLeft)
+            m_stateFile.clear();
+    }
+    m_stateUnsaved = false;
     m_failures = 0;
     m_lastFailureMs = 0;
     m_upToken.clear();
     m_latestToken.clear();
     m_pending.clear();
-    m_vaultUnreadable = false;
+    m_vaultUnreadable = m_unpairOpen = false;
+    m_unknownFile.clear();
     setState(QStringLiteral("setup"));
     setPushStatus(tr("Push stopped. Restart %1 after setting it up again.").arg(brandName()));
+    // Said even after an erase that is certain: this app deletes only the file it made.
+    QStringList left;
+    if (!vault.target.isEmpty())
+        left << tr("The vault was only a link. The file it leads to is still there, with your codes in it: %1.").arg(vault.target);
+    if (vault.otherName)
+        left << tr("The vault file has another name on this phone, and your codes are still in it there. Search your copies and backups.");
+    if (!vault.copies.isEmpty())
+        left << tr("These may be copies of the vault, with your codes in them, and were not deleted: %1.").arg(vault.copies.join(QStringLiteral(", ")));
+    if (stateLeft)
+        left << tr("This was not deleted either; it holds no codes: %1.").arg(statePath());
+    QString text = done;
+    if (!left.isEmpty())
+        text = tr("%1 But not everything is gone. %2 Delete what you do not need yourself.").arg(text, left.join(QLatin1Char(' ')));
+    if (vault.what == Result::Unsure)
+        text = tr("%1 A loss of power could bring the vault back. %2").arg(text, diskProblem({vault.what, vault.error}));
+    say(text, text == done ? kind : "warning");
+    return true;
 }
 
-bool Controller::saveVault(const QJsonObject &before)
+QString Controller::readOnlyWhy() const
 {
-    if (m_vault->save())
-        return true;
+    if (m_linked)
+        return tr("%1's vault is a link, so nothing is changed in the file it leads to: %2. To change it here, put the file itself "
+                  "in the place of the link.").arg(brandName(), QFileInfo(vaultPath()).symLinkTarget());
+    return tr("A newer version of %1 wrote this vault, so this one changes nothing in it. Install the newest %1.").arg(brandName());
+}
+
+bool Controller::refuseReadOnly()
+{
+    if (m_readOnly)
+        say(readOnlyWhy());
+    return m_readOnly;
+}
+
+Result Controller::saveVault(const QJsonObject &before)
+{
+    const Result r = m_readOnly ? Result{} : m_vault->save(m_owner);
+    if (r.what == Result::Beside) // also when the caller says nothing
+        saySaved(r, tr("Saved."));
+    if (r)
+        return r;
     m_vault->data = before;
-    say(tr("Could not save, so nothing was changed. Is the storage full?"));
+    if (!refuseReadOnly())
+        say(r.what == Result::Changed
+                ? tr("Another copy of %1 changed the vault, so nothing was changed here. Close that copy, then lock and unlock %1.").arg(brandName())
+                : tr("Could not save, so nothing was changed. %1").arg(diskProblem(r)));
     emit pairingChanged();
     emit tick();
-    return false;
+    return r;
 }
 
 void Controller::clearChallenge()
@@ -374,10 +668,8 @@ QVariantList Controller::accounts() const
     if (!m_vault)
         return out;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    for (const QJsonValue &v : m_vault->data.value(QStringLiteral("totp")).toArray()) {
-        auto e = TotpEntry::fromJson(v.toObject());
-        if (!e)
-            continue;
+    for (const Listed &listed : readable(m_vault->data.value(QStringLiteral("totp")).toArray())) {
+        const TotpEntry *e = &listed.entry;
         out.append(QVariantMap{{QStringLiteral("id"), e->id},
                                {QStringLiteral("title"), e->title},
                                {QStringLiteral("code"), displayCode(totpCode(*e, now))},
@@ -390,8 +682,19 @@ QVariantList Controller::accounts() const
     return out;
 }
 
+int Controller::unreadableAccounts() const
+{
+    int n = 0;
+    if (m_vault)
+        for (const QJsonValue &v : m_vault->data.value(QStringLiteral("totp")).toArray())
+            n += !TotpEntry::fromJson(v.toObject());
+    return n;
+}
+
 bool Controller::addAccount(const QString &uri)
 {
+    if (refuseReadOnly())
+        return false;
     auto e = parseOtpauth(uri);
     if (!m_vault || !e) {
         say(tr("Use a valid otpauth://totp link or setup key with at least 80 bits (16 Base32 characters). "
@@ -411,9 +714,10 @@ bool Controller::addAccount(const QString &uri)
     }
     list.append(e->toJson());
     m_vault->data.insert(QStringLiteral("totp"), list);
-    if (!saveVault(before))
+    const Result r = saveVault(before);
+    if (!r)
         return false;
-    say(tr("Added %1.").arg(e->title), "success");
+    saySaved(r, tr("Added %1.").arg(e->title));
     emit tick();
     return true;
 }
@@ -440,15 +744,16 @@ void Controller::removeAccount(const QString &id)
         return;
     const QJsonObject before = m_vault->data;
     QJsonArray list = m_vault->data.value(QStringLiteral("totp")).toArray();
-    int i = 0;
-    while (i < list.size()) {
-        if (list.at(i).toObject().value(QStringLiteral("id")).toString() == id)
-            list.removeAt(i);
-        else
-            ++i;
+    for (const Listed &listed : readable(list)) {
+        if (listed.entry.id != id)
+            continue;
+        list.removeAt(listed.at);
+        m_vault->data.insert(QStringLiteral("totp"), list);
+        const Result r = saveVault(before);
+        if (r && r.what != Result::Yes)
+            saySaved(r, tr("Removed %1.").arg(listed.entry.title));
+        break;
     }
-    m_vault->data.insert(QStringLiteral("totp"), list);
-    saveVault(before);
     emit tick();
 }
 
@@ -482,22 +787,19 @@ void Controller::startPush()
     connect(m_up, &UnifiedPush::failed, this, &Controller::setPushStatus);
     connect(m_up, &UnifiedPush::newEndpoint, this, [this](const QString &endpoint) {
         m_latestToken = endpoint;
-        saveState();
+        keepState();
         setPushStatus(tr("Ready"));
         refreshPushIfNeeded();
     });
     connect(m_up, &UnifiedPush::unregistered, this, [this] {
         m_latestToken.clear();
-        saveState();
+        keepState();
         setPushStatus(tr("The push distributor removed %1. Restart %1 to register again.").arg(brandName()));
     });
-    connect(m_up, &UnifiedPush::received, this, [this](const QByteArray &body) {
-        handlePushBody(body);
-        notifyDesktop();
-    });
+    connect(m_up, &UnifiedPush::received, this, &Controller::receivePush);
     if (m_upToken.isEmpty()) {
         m_upToken = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        saveState();
+        keepState();
     }
     if (!m_latestToken.isEmpty())
         setPushStatus(tr("Ready"));
@@ -510,7 +812,7 @@ void Controller::ubuntuPushToken(const QString &token)
     if (!valid.match(token).hasMatch())
         return setPushStatus(tr("Ubuntu Push returned an unusable token."));
     m_latestToken = token;
-    saveState();
+    keepState();
     setPushStatus(tr("Ready"));
     refreshPushIfNeeded();
 }
@@ -538,35 +840,42 @@ std::optional<PushCredential> Controller::currentPush() const
                           m_latestToken, QString::fromLatin1(b64url(key.pub)), QString::fromLatin1(b64url(auth))};
 }
 
-void Controller::handlePushBody(const QByteArray &body)
+void Controller::receivePush(const QByteArray &body)
+{
+    if (handlePushBody(body))
+        notifyDesktop();
+}
+
+bool Controller::handlePushBody(const QByteArray &body)
 {
     if (!m_vault) {
         if (m_pending.size() >= 8) // keep the newest: it is the one the user is waiting for
             m_pending.removeFirst();
         m_pending.append(body);
-        return;
+        return true; // sealed until the unlock, so it counts as a request
     }
     const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
     if (p.isEmpty())
-        return;
+        return false;
     auto plain = webPushDecrypt(keyFrom(m_vault->data.value(QStringLiteral("pushKey"))),
                                 QByteArray::fromBase64(m_vault->data.value(QStringLiteral("pushAuth")).toString().toLatin1()),
                                 body);
     if (!plain)
-        return;
+        return false;
     auto c = parseChallenge(*plain, p.value(QStringLiteral("deviceId")).toString(),
                             p.value(QStringLiteral("userId")).toString(), nowMs());
-    if (c && !m_answered.contains(c->challengeId)) {
-        m_challenge = c;
-        m_challengeBody = body;
-        emit tick();
-    }
+    if (!c || m_answered.contains(c->challengeId))
+        return false;
+    m_challenge = c;
+    m_challengeBody = body;
+    emit tick();
+    return true;
 }
 
 void Controller::refreshPushIfNeeded()
 {
     // Pairing and answering call this again when they finish, so a skipped refresh resumes.
-    if (!m_vault || m_busy || m_refreshing)
+    if (!m_vault || m_busy || m_refreshing || m_readOnly)
         return;
     const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
     auto push = currentPush();
@@ -590,6 +899,15 @@ void Controller::refreshPushIfNeeded()
     const QString url = server + QStringLiteral("/api/notifications/native/devices/")
                       + QString::fromLatin1(QUrl::toPercentEncoding(deviceId)) + QStringLiteral("/push-token");
     const PushCredential sent = *push;
+    if (p.contains(QStringLiteral("push"))) {
+        // Without an answer nobody knows which one the server holds, so from here on it is unknown.
+        const QJsonObject before = m_vault->data;
+        QJsonObject unknown = p;
+        unknown.remove(QStringLiteral("push"));
+        m_vault->data.insert(QStringLiteral("pairing"), unknown);
+        if (!saveVault(before))
+            return;
+    }
     m_refreshing = true;
     requestJson("PUT", url, body, [this, sent, deviceId](int status, const QByteArray &reply) {
         m_refreshing = false;
@@ -615,9 +933,9 @@ void Controller::notifyDesktop()
     // Fixed text: nothing about the request leaves the app.
     QDBusInterface n(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
                      QStringLiteral("org.freedesktop.Notifications"));
-    n.asyncCall(QStringLiteral("Notify"), brandName(), 0u, QStringLiteral("app.busnes.kyauth"),
+    n.asyncCall(QStringLiteral("Notify"), brandName(), 0u, QStringLiteral(KY_APP_ID),
                 tr("Sign-in request"), tr("Open %1 to approve or deny.").arg(brandName()), QStringList(),
-                QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("app.busnes.kyauth")},
+                QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral(KY_APP_ID)},
                             {QStringLiteral("urgency"), QVariant::fromValue(uchar(2))}},
                 -1);
 }
@@ -655,7 +973,7 @@ QVariantMap Controller::readPairing(const QString &code)
 
 void Controller::pair(const QString &code)
 {
-    if (!m_vault || m_busy)
+    if (!m_vault || m_busy || refuseReadOnly())
         return;
     QString error;
     auto req = parsePairing(code, QDateTime::currentSecsSinceEpoch(), &error);
@@ -711,6 +1029,9 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
             return say(tr("The server's pairing reply could not be verified."));
         QString error;
         const auto deviceId = parseRegistration(status, reply, r.userId, &error);
+        if (!deviceId && (status == 0 || status >= 500)) // it may have paired: a new code replaces that
+            return say(tr("%1 may or may not have paired this phone. Make a new code there and pair again. (%2)")
+                           .arg(shownOrigin(origin), error));
         if (!deviceId)
             return say(tr("Pairing failed: %1").arg(error));
         if (!m_vault)
@@ -723,10 +1044,13 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
                                          {QStringLiteral("userId"), r.userId},
                                          {QStringLiteral("key"), storedKey},
                                          {QStringLiteral("push"), pushJson(sent)}});
-        if (!saveVault(before))
-            return;
+        const Result saved = saveVault(before);
+        if (!saved) // the server is a step ahead
+            return say(tr("%1 paired this phone, but the phone could not save it: %2 Then make a new code and pair again.")
+                           .arg(shownOrigin(origin), m_notice));
+        m_unpairOpen = false;
         clearChallenge();
-        say(tr("Paired. Sign-in requests will appear here."), "success");
+        saySaved(saved, tr("Paired. Sign-in requests will appear here."));
         emit pairingChanged();
         refreshPushIfNeeded(); // the endpoint may have changed while pairing
     });
@@ -734,15 +1058,69 @@ void Controller::submitPairing(const PairingRequest &r, const PushCredential &se
 
 void Controller::unpair()
 {
-    if (!m_vault)
+    if (!m_vault || m_busy || refuseReadOnly())
         return;
+    const QJsonObject p = m_vault->data.value(QStringLiteral("pairing")).toObject();
+    if (p.isEmpty())
+        return;
+    const QString server = p.value(QStringLiteral("serverUrl")).toString(), shown = shownOrigin(server);
+    const QString deviceId = p.value(QStringLiteral("deviceId")).toString();
+    const auto stillPaired = [this](const QString &why) {
+        m_unpairOpen = true;
+        emit tick();
+        say(tr("Still paired on this phone. %1").arg(why), "warning");
+    };
+    const qint64 issuedAt = nowMs();
+    const auto msg = deviceRevokeMessage(originOf(server), deviceId, issuedAt);
+    const QByteArray sig =
+        msg ? signDeviceMessage(p.value(QStringLiteral("key")), kHybridDeviceRevokeLabel, *msg) : QByteArray();
+    if (sig.isEmpty())
+        return stillPaired(tr("It could not sign the request to %1. Remove this phone in your account there.").arg(shown));
+    const QString url = server + QStringLiteral("/api/notifications/native/devices/")
+                      + QString::fromLatin1(QUrl::toPercentEncoding(deviceId)) + QStringLiteral("/revoke");
+    setBusy(true);
+    say(tr("Asking %1 to remove this phone…").arg(shown), "info");
+    // The server first: it needs the key that goes with the pairing. It says yes again to a repeat.
+    requestJson("POST", url, {{QStringLiteral("issuedAt"), double(issuedAt)},
+                              {QStringLiteral("signature"), QString::fromLatin1(sig.toBase64())}},
+                [this, shown, stillPaired](int status, const QByteArray &reply) {
+        setBusy(false);
+        if (!m_vault)
+            return say(tr("Locked before unpairing finished. Unlock and unpair again."), "warning");
+        if (status == 409 && QJsonDocument::fromJson(reply).object().value(QStringLiteral("error")).toString()
+                                 == QLatin1String("required_factor")) {
+            m_unpairOpen = false; // a clear answer
+            emit tick();
+            return say(tr("Still paired: your account needs this phone to sign in. Add another way to sign in at %1 "
+                          "first, then unpair.").arg(shown), "warning");
+        }
+        if (status >= 200 && status <= 299)
+            return dropPairing(tr("Unpaired. %1 removed this phone.").arg(shown));
+        if (status == 0 || status >= 500)
+            return stillPaired(tr("%1 gave no clear answer, so it may or may not have removed this phone. Your account may "
+                                  "still need it to sign in.").arg(shown));
+        stillPaired(tr("%1 did not remove this phone (%2). Your account may still need it to sign in.").arg(shown).arg(status));
+    });
+}
+
+void Controller::forgetPairing()
+{
+    if (!m_vault || m_busy || !unpairOpen() || refuseReadOnly())
+        return;
+    const QString server = m_vault->data.value(QStringLiteral("pairing")).toObject().value(QStringLiteral("serverUrl")).toString();
+    dropPairing(tr("Removed from this phone only. %1 may still list it: remove it in your account there.").arg(shownOrigin(server)));
+}
+
+void Controller::dropPairing(const QString &notice)
+{
     const QJsonObject before = m_vault->data;
-    const QString server = pairing().value(QStringLiteral("server")).toString();
     m_vault->data.remove(QStringLiteral("pairing"));
-    if (!saveVault(before))
-        return;
+    const Result r = saveVault(before);
+    if (!r)
+        return say(tr("This phone still holds the pairing: %1 Then unpair again.").arg(m_notice));
+    m_unpairOpen = false;
     clearChallenge();
-    say(tr("Unpaired. Also remove this device in your account at %1.").arg(server), "info");
+    saySaved(r, notice, "info");
     emit pairingChanged();
     emit tick();
 }
@@ -806,8 +1184,21 @@ void Controller::respond(const QString &challengeId, bool approve, const QString
                     if (m_challenge && m_challenge->challengeId == c.challengeId)
                         clearChallenge();
                 }
+                std::optional<bool> sentBefore; // an earlier answer to it got no reply
+                if (status != 429 && m_unsure.contains(c.challengeId))
+                    sentBefore = m_unsure.take(c.challengeId);
                 emit tick();
                 refreshPushIfNeeded();
+                if (d == Decision::Error && (status == 0 || status >= 500 || (status >= 200 && status <= 299))) {
+                    // An approval is never forgotten for a later "no" that got lost as well.
+                    m_unsure.insert(c.challengeId, approve || sentBefore.value_or(false));
+                    return say(tr("Your answer may or may not have arrived: look at the sign-in screen. (%1)").arg(error));
+                }
+                if (d == Decision::Error && sentBefore)
+                    return say(*sentBefore ? tr("The server took no second answer. Your approval may have counted. "
+                                                "If you did not mean it, end that session in your account.")
+                                           : tr("The server took no second answer. Your first one, a denial, may have counted."),
+                               "warning");
                 if (d == Decision::Error)
                     return say(tr("Not sent: %1").arg(error));
                 if (!approve)
@@ -918,6 +1309,11 @@ void Controller::say(const QString &text, const char *kind)
     m_notice = text;
     m_noticeKind = QLatin1String(kind);
     emit noticeChanged();
+}
+
+void Controller::lookNotSaved(const Result &why)
+{
+    say(tr("The look stays only until %1 closes. %2").arg(brandName(), diskProblem(why)), "warning");
 }
 
 void Controller::clearNotice() { say({}, "info"); }

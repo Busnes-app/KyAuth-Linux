@@ -7,7 +7,7 @@ number matching) and a passcode lock. One Qt/QML + C++ codebase for two targets:
 
 - **Nura** (postmarketOS, renamed 2026-09-27): native install; push through a UnifiedPush
   distributor over D-Bus (`org.unifiedpush.Connector2`, spec DBUS_0.3.0). Bus name
-  `app.busnes.kyauth`.
+  `app.busnes.kyauth` (KyAuth).
 - **Ubuntu Touch** 24.04 (`-DKYAUTH_UBUNTU_TOUCH=ON`, `clickable.yaml`): click package
   `kyauth.busnes`; push through Ubuntu Push (Lomiri `PushClient`, app id
   `kyauth.busnes_kyauth`), because UT has no UnifiedPush distributor. Decided by the user on
@@ -20,8 +20,9 @@ CredentialProvider) are not ported.
 
 - Build and test: `cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build && ctest --test-dir build`.
 - Ubuntu Touch click: `clickable build --arch arm64 --accept-review-errors` (Clickable >= 8.9).
-- `-DKY_BRAND=krotri|ky` picks the brand (default `krotri`); test both when touching themes, names or
-  packaging. Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
+- `-DKY_BRAND=ky|krotri` picks the app (default `ky`, KyAuth). Krotri Auth is a separate app with its own
+  ID and data; IDs live only in `packaging/app-id.json`. Test both when touching themes, names or packaging.
+  Refresh `packaging/brand/<brand>/brand-build.json` with ky-ui's `scripts/brand.mjs`.
 - moc cannot parse raw string literals containing `//` or `)`; use ordinary literals in
   `Q_OBJECT` files.
 
@@ -61,6 +62,28 @@ CredentialProvider) are not ported.
   `KYAUTH_REQUIRE_PQ_TLS=1` when qualifying PQ; see `docs/native-tls-evidence.md`.
   Refusals must send no HTTP bytes; weak fixtures need successful low-security
   controls. It uses the OpenSSL CLI for throwaway certificates, not live secrets.
+- `disk` puts a link, a hard link, a folder, another user's file, a file of a newer version and other things at each name
+  the app uses, and compares what is there afterwards. A new file name gets a row. It also lets another program save, or replace the
+  lock file or the folder, in the middle of a write.
+- `disk` and `chains` spoil each disk call in turn (`tests/disk_steps.h`): it fails, it works and says no, or
+  nothing is written from there on. `chains` then starts the app again and compares.
+- `two_apps` starts the built app in a home that holds v0.5.0's data (`tests/data/kyauth-0.5.0`): KyAuth
+  uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, one from a release beside it, a data folder that is a link
+  (`-DKYAUTH_RELEASED_APPS=<folder with v0.4.2/kyauth and v0.5.0/kyauth, built from those tags>`; CI builds both), a start after a crash,
+  what a notification says while locked, and that no compiled QML reaches the user's cache.
+- `tests/must-run.txt` lists every test program and test function. CI runs CTest as an ordinary user, then
+  `tests/no-skips.sh <brand> <build>`, which fails if one skipped, did not report, is missing from the list or is on it
+  and did not run. So a new, renamed or removed test changes the list, and a new `QSKIP` needs a reason to be in that
+  script. The Flatpak's own test run ends with it too, and so does `tests/test_channel.py` in the Flatpak job. Rows of
+  a test's table are not listed. As root three `controller` tests skip.
+- A test on a session bus starts through `tests/private-session.sh`, which gives it its own `XDG_RUNTIME_DIR` too.
+- `tests/test_channel.py` (needs `cmake`, `flatpak`, `ostree` and `dpkg-deb`; run by the Flatpak job) checks
+  `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it
+  has an address and a signing key. It covers the packages and the app list that shops read
+  (`appstream*`). Every refusal is tested for its reason, and a file that cannot be read
+  ends with its own exit code. `tests/wrong_bundle.py` does it with both real Flatpaks and the real app list; the x86_64 Flatpak job builds
+  Krotri Auth for that. GitHub's flatpak is 1.14, which writes some things differently: a change to the check must
+  pass there, not only on your own machine.
 - `unifiedpush` drives the real connector over an owned `dbus-run-session`, with
   no service activation directories. Run it through CTest; the test refuses direct
   execution. Its child distributor checks current-owner/token admission, binary

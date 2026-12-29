@@ -1,5 +1,4 @@
 #include "unifiedpush.h"
-#include "brand.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>

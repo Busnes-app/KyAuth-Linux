@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Writes Krotri Auth's names into the release workflow and the Flatpak repository's page.
+"""Writes KyAuth's names into the release workflow and the Flatpak repository's page.
 
-Only Krotri Auth is published. Everything a build carries is filled by cmake/brand.cmake instead,
-for either brand. The names come from packaging/brand/krotri/brand-build.json, ky-ui's generated
+Only KyAuth is published from here. Everything a build carries is filled by cmake/brand.cmake instead,
+for either brand. The names come from packaging/brand/ky/brand-build.json, ky-ui's generated
 build input. Run this from anywhere and commit what it writes; `--check` fails if anything is stale."""
 
 import json
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-products = json.loads((root / "packaging/brand/krotri/brand-build.json").read_text())["products"]
+products = json.loads((root / "packaging/brand/ky/brand-build.json").read_text())["products"]
 name = products["kyauth"]["native"]["name"]
 identity = products["kyidentity"]["native"]["name"]
 for value in (name, identity):

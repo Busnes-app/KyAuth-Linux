@@ -67,6 +67,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
    | QR pairing (`register`) | No, but HMAC-bound to the QR token both ways: the token never crosses the wire, the request proof covers origin and exact body, the reply proof covers origin, request hash and exact reply (`pairingProof`, `pairingReplyVerified`, `src/core/protocol.cpp`) | Block pairing. Nothing saved from an unproven reply |
    | PIN pairing (`register`) | No: it enrols the key | Its own key enrolled, or the PIN spent; forged `deviceId`. A reply for another `userId` is refused. Trust on first use |
    | MFA answer (`/api/mfa/push/respond`) | Yes: origin, user, device, challenge, purpose, expiry, decision, digits | Block or delay an answer, show a false result. Never an approval |
+   | Unpairing (`revoke`) | Yes: origin, device, time | Block it, or claim the phone was removed or is still needed. Without a yes the pairing stays until the user removes it. Never another device's removal |
    | Push-token update (`push-token`) | Yes: origin, device, time, transport, token hash, keys | Stop pushes. The push endpoint and RFC 8291 keys it carries |
 
    With the push endpoint and keys, a forged sealed request can be delivered: it can show attacker
@@ -78,18 +79,20 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 3. **D-Bus → UnifiedPush connector.** Calls must carry KyAuth's token and come from the
    current owner of the chosen distributor's bus name (`src/app/unifiedpush.cpp`).
 4. **App → its files.** `vault.json` is scrypt plus AES-256-GCM, written atomically with mode
-   0600 (`src/core/vault.cpp`). One process owns the data directory (`QLockFile`,
-   `src/app/main.cpp`).
+   0600 (`src/core/vault.cpp`, `writeFile` in `src/core/disk.cpp`). One process owns the data directory
+   (`ky::Owner`, taken in `src/app/main.cpp` before anything is read), also beside a released version. It stops for good
+   when the lock files or the folder are replaced. A data folder that is a link is refused.
 5. **Flatpak sandbox.** The app gets Wayland or X11, the network, and two D-Bus names: the
    UnifiedPush distributors and notifications. No filesystem access is granted
-   (`packaging/flatpak/app.busnes.kyauth.yaml`).
+   (`packaging/flatpak/app.busnes.kyauth.yaml`). Krotri Auth is a separate app with its own ID, folders
+   and push registration; neither reads the other's data (`tests/test_two_apps.cpp`).
 
 ## Secure design principles applied
 
 - **Least privilege.** The Flatpak asks for no filesystem access. `src/core` depends only on
   QtCore and OpenSSL and holds every protocol and crypto rule. `src/app` is glue.
 - **Fail-safe defaults.** A failure count that cannot be saved means the passcode is not
-  checked. A key derivation that fails checked nothing, so it is not counted. A vault file with out-of-range scrypt parameters is refused rather than run. A
+  checked, and one that cannot be reset means the vault stays locked. A key derivation that fails checked nothing, so it is not counted. A vault file with out-of-range scrypt parameters is refused rather than run. A
   push that does not decrypt, names another device or account, or expires more than ten
   minutes ahead is dropped.
 - **Complete mediation.** Approve and deny carry the challenge ID the screen showed, and the
@@ -108,11 +111,14 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 |---|---|---|
 | Secrets at rest | AES-256-GCM under a scrypt key (N=2^17, r=8, p=1), random 16-byte salt, fixed associated data, file mode 0600, atomic write | `src/core/vault.cpp`, `src/core/crypto.cpp` (`scrypt`, `aesGcmSeal`) |
 | Tampered vault demanding huge work | scrypt parameters bounded on open (N ≤ 2^18 and a power of two, N < 2^(16r), r ≤ 8, p = 1, 16-byte salt) | `readHeader` (`src/core/vault.cpp`), used by `Vault::readable` and `Vault::derive` |
-| Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An unsaved attempt, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
+| Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An attempt the disk did not confirm, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
+| A vault lost to another copy, a newer format or a crash | One owner per folder; no write to a vault with a part this version does not know, or to one that no longer holds what was read (see the residual risk); a file that another copy saved in the same moment is put back or kept beside, and is never the one an erase deletes; a copy whose lock file was replaced stops; a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `Vault::known`, `src/core/form.cpp`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
+| Somebody else's file at a name this app uses (a link, a hard link, a folder) | A data folder that is a link is not opened; lock files are never written or deleted; a link is never written through; an erase removes only the entry in the app's folder and names what is left; half-written files have a name of their own | `Owner`, `makeFolder`, `writeFile`, `removeVault`, `removePlain`, `Theme::save`; `tests/test_disk.cpp`, `tests/test_controller.cpp` |
+| A huge file in place of the vault | More than 16 MB is not read | `readFile`, `kVaultLimit`; `sizes` in `tests/test_controller.cpp` |
 | Weak passcodes | At least 6 characters; common and sequential PINs refused | `passcodeProblem` |
 | Undersized TOTP keys | Import and generation require 10 decoded bytes (80 bits) for SHA1/SHA256/SHA512; keys under 16 bytes show a "Short key" warning. Storage validation retains older records under 80 bits, while the account screen shows provider re-enrolment guidance and copying is refused without changing the clipboard | `src/core/totp.cpp` (`parseOtpauth`, `totpCode`, `TotpEntry::fromJson`), `Controller::accounts` / `copyCode`, `qml/Main.qml`; `tests/test_totp.cpp`, `tests/test_controller.cpp` |
 | Plaintext or forged push | RFC 8291 decryption only; one record; the padding delimiter is checked | `webPushDecrypt` |
-| Push for another device, stale or replayed | Device ID, account, type and purpose must match; the expiry must be in the future and at most 10 minutes ahead | `parseChallenge`, `src/core/protocol.cpp` |
+| Push for another device, stale or replayed | No field that the contract does not name; device ID, account, type and purpose must match; the expiry must be in the future and at most 10 minutes ahead | `parseChallenge`, `src/core/protocol.cpp` |
 | Answer redirection | HTTPS required on every request; registration URL same-origin; redirects not followed | `Controller::request`, `parsePairing` |
 | Weak TLS keys, certificates or exchange parameters | OpenSSL >=3 runtime, TLS >=1.2 and level 2 before dispatch; literal certificate floors (RSA/DH >=2048, EC >=224), filtered explicit anchors, pre-data peer-chain check, CA/name/time checks | `tlsCertificateKeyAllowed`, `Controller::request`, `src/app/main.cpp`; real TLS connections in `tests/test_tls.cpp` |
 | Oversized replies | A reply over 64 KiB is aborted while it arrives; every request ends within 30 s | `Controller::request`; `tests/test_tls.cpp` |
@@ -132,6 +138,18 @@ affected by SHA-1's collision weakness.
 
 - **No hardware keystore.** A copied `vault.json` can be attacked offline at scrypt speed.
   A 6-digit PIN falls in about 6 hours on a 20-core desktop (README). Use a passphrase.
+- **An older copy put back is not noticed.** Someone who can write the data folder can restore an earlier
+  `vault.json`, with accounts or a pairing removed since, or reset the count in `state.json`. Neither shows
+  them anything without the passcode.
+- **After "Remove from this phone only",** the server can still make the phone ring until the device is removed
+  there. The app shows and answers nothing of it.
+- **A copy of a released version that was open already** and lost its lock file works beside this one. This one
+  compares the vault before and after it replaces it, and keeps what the other one saved. The released one does not
+  look: what it saves later replaces what this one saved. If it saves twice while this one is changing the vault, the
+  newest of its two files is the one that stays.
+- **An erase leaves copies.** Backups, other names of the vault file and what a link led to stay, with the codes in
+  them. The app names what it finds in its own folder and where a link led; it does not search the phone.
+- **A failing disk.** When the storage does not confirm a write, the app says so. It cannot make it hold.
 - **The device is graded `none`.** There is no hardware attestation, so it cannot be used for
   MFA-grade device sign-on.
 - **PIN pairing is trust on first use.** An attacker with a certificate this machine trusts for

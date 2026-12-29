@@ -7,8 +7,11 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <cmath>
@@ -204,13 +207,43 @@ bool portalDark(QVariant v)
 }
 } // namespace
 
-Theme::Theme(const QString &settingsFile, QObject *parent)
-    : QObject(parent), m_settings(settingsFile, QSettings::IniFormat)
+namespace {
+// theme.ini as released versions write it with QSettings: a line [General], then pair= and mode=. QSettings is not
+// used for it: to write, it follows a link and deletes any old file at its lock's name.
+struct Saved {
+    ky::Content file;
+    QList<QByteArray> lines;
+    int head = -1; // the line [General]; -1: not a file that any version wrote
+    QString pair, mode;
+    Saved(const QString &path, bool follow) : file(ky::readFile(path, 1 << 16, follow))
+    {
+        if (file.what == ky::Content::Refused)
+            return;
+        lines = file.bytes.isEmpty() ? QList<QByteArray>{"[General]", ""} : file.bytes.split('\n');
+        head = int(lines.indexOf("[General]"));
+        int i = head + 1;
+        while (head >= 0 && i < lines.size() && !lines.at(i).startsWith('[')) {
+            const QString value = QString::fromUtf8(lines.at(i).mid(5)).trimmed();
+            if (lines.at(i).startsWith("pair="))
+                pair = value;
+            else if (lines.at(i).startsWith("mode="))
+                mode = value;
+            else {
+                ++i;
+                continue;
+            }
+            lines.removeAt(i); // the choice is written anew, and everything else in the file stays
+        }
+    }
+};
+} // namespace
+
+Theme::Theme(const QString &settingsFile, QObject *parent) : QObject(parent), m_file(settingsFile)
 {
-    const QString pairKey = QStringLiteral("pair"), modeKey = QStringLiteral("mode");
-    m_choice = migrate(m_settings.value(pairKey).toString(), m_settings.value(modeKey).toString());
-    if (m_settings.contains(pairKey)
-        && (m_choice.pair != m_settings.value(pairKey).toString() || m_choice.mode != m_settings.value(modeKey).toString()))
+    ky::finishTaken(m_file);
+    const Saved saved(m_file, true);
+    m_choice = migrate(saved.pair, saved.mode);
+    if (!saved.pair.isEmpty() && (m_choice.pair != saved.pair || m_choice.mode != saved.mode))
         save();
 }
 
@@ -325,7 +358,14 @@ void Theme::setMode(const QString &mode)
 
 void Theme::save()
 {
-    m_settings.setValue(QStringLiteral("pair"), m_choice.pair);
-    m_settings.setValue(QStringLiteral("mode"), m_choice.mode);
-    m_settings.sync();
+    Saved now(m_file, false);
+    if (now.head < 0) {
+        emit notSaved({ky::Result::InTheWay, 0, m_file});
+        return;
+    }
+    now.lines.insert(now.head + 1, "pair=" + m_choice.pair.toUtf8() + "\nmode=" + m_choice.mode.toUtf8());
+    QDir().mkpath(QFileInfo(m_file).path());
+    const ky::Result r = ky::writeFile(m_file, now.lines.join('\n'), {{}, now.file.what == ky::Content::Missing ? nullptr : &now.file.bytes});
+    if (!r)
+        emit notSaved(r);
 }

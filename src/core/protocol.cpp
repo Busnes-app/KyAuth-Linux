@@ -251,8 +251,13 @@ std::optional<Challenge> parseChallenge(const QByteArray &json, const QString &d
     if (!doc.isObject() || deviceId.isEmpty() || userId.isEmpty())
         return std::nullopt;
     const QJsonObject o = doc.object();
+    // All that docs/push-contract.md names. `username` comes from newer servers and is not used here.
+    static const QStringList known{QStringLiteral("type"), QStringLiteral("title"), QStringLiteral("body"),
+                                   QStringLiteral("challengeId"), QStringLiteral("deviceId"), QStringLiteral("deviceUserId"),
+                                   QStringLiteral("purpose"), QStringLiteral("expiresAtEpochMs"),
+                                   QStringLiteral("devicePlatform"), QStringLiteral("username")};
     for (auto it = o.begin(); it != o.end(); ++it)
-        if (!it.value().isString())
+        if (!known.contains(it.key()) || !it.value().isString())
             return std::nullopt;
 
     Challenge c;
@@ -292,6 +297,13 @@ std::optional<QByteArray> pushTokenMessage(const QString &origin, const QString 
         QCryptographicHash::hash(push.token.toUtf8(), QCryptographicHash::Sha256).toHex());
     return joinFields({QStringLiteral("kyidentity-push-token-v2"), origin, deviceId,
                        QString::number(issuedAtMs), push.transport, tokenHash, push.p256dh, push.auth});
+}
+
+std::optional<QByteArray> deviceRevokeMessage(const QString &origin, const QString &deviceId, qint64 issuedAtMs)
+{
+    if (origin.isEmpty() || deviceId.isEmpty())
+        return std::nullopt;
+    return joinFields({QStringLiteral("kyidentity-device-revoke-v1"), origin, deviceId, QString::number(issuedAtMs)});
 }
 
 Decision parseDecision(int status, const QByteArray &body, const QString &challengeId, QString *error)
