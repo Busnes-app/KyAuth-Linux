@@ -133,7 +133,7 @@ if(KYAUTH_TESTS)
         add_test(NAME ${t} COMMAND test_${t})
     endforeach()
     # tests/disk_steps.h spoils these calls of src/core/disk.cpp, one at a time.
-    set(KYAUTH_DISK_STEPS open write fsync syncfs rename renameat2 link unlink unlinkat flock)
+    set(KYAUTH_DISK_STEPS open write fsync syncfs rename renameat2 link unlink unlinkat flock fstatat mkdirat)
     list(TRANSFORM KYAUTH_DISK_STEPS PREPEND "-Wl,--wrap=")
     target_link_options(test_disk PRIVATE ${KYAUTH_DISK_STEPS})
     # Every change that takes more than one step, stopped at each of them, and what the next start finds.

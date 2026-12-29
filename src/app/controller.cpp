@@ -125,21 +125,22 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, std::sha
             if (!tlsCertificateKeyAllowed(cert.toDer()))
                 return reply->abort();
     });
-    QDir().mkpath(m_dir);
+    makeFolder(m_dir); // when it fails, the owner says why
     if (!m_owner)
         m_owner = Owner::watch(m_dir);
     if (m_owner->state() != Owner::Held) { // nothing is read, and every action wants another state
         m_state = QStringLiteral("blocked");
         return;
     }
-    if (!QFileInfo(m_dir).isSymLink()) // or it is somebody's own folder
-        QFile::setPermissions(m_dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    QFile::setPermissions(m_dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     loadState();
     m_state = vaultThere() ? QStringLiteral("locked") : QStringLiteral("setup");
     m_pushStatus = tr("Starting push…");
 
     m_ticker.setInterval(1000);
     connect(&m_ticker, &QTimer::timeout, this, [this] {
+        if (!ours())
+            return;
         if (m_challenge && m_challenge->expiresAtMs <= nowMs())
             clearChallenge();
         if (m_lastFailureMs > nowMs()) { // the clock went back: count the delay from now
@@ -152,7 +153,6 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, std::sha
             // It is there, only not confirmed: no reason to write to a bad disk every second.
             m_stateRetryMs = r.what == Result::Unsure ? nowMs() + 60000 : 0;
         }
-        m_owner->holds(); // a released version that quits deletes the lock file: take it again
         for (auto it = m_answered.begin(); it != m_answered.end();)
             it = it.value() <= nowMs() ? m_answered.erase(it) : std::next(it);
         if (!m_challenge && m_vault) // expired, so nothing more to answer
@@ -174,10 +174,31 @@ bool Controller::vaultThere() const
     return f.exists() || f.isSymLink();
 }
 
+bool Controller::ours()
+{
+    if (m_owner->holds())
+        return true;
+    if (m_state != QLatin1String("blocked")) {
+        m_ticker.stop();
+        lock();
+        m_pending.clear();
+        clearNotice();
+        setState(QStringLiteral("blocked"));
+    }
+    return false;
+}
+
 QString Controller::blocked() const
 {
     if (m_owner->state() == Owner::Held)
         return {};
+    if (m_owner->state() == Owner::Lost)
+        return tr("%1 stopped, because its lock file or its data folder was deleted or replaced while it was open. Another copy of "
+                  "%1 may have done that and may be using your vault. Close every copy of %1, then start it again. Nothing was "
+                  "changed here since.").arg(brandName());
+    if (m_owner->inTheWay() == QDir::cleanPath(m_dir))
+        return tr("%1's data folder is a link, and %1 does not follow it: it could lead to another app's data. Nothing was opened or "
+                  "changed. If you made the link, put the folder itself in its place: %2.").arg(brandName(), m_owner->inTheWay());
     if (m_owner->state() == Owner::Running)
         return tr("%1 is already open, perhaps still in the version before an update. Close it or restart the phone, "
                   "then start %1 again. Nothing was opened here.").arg(brandName());
@@ -293,6 +314,9 @@ void Controller::saySaved(const Result &r, const QString &text, const char *kind
 {
     if (r.what == Result::Unsure)
         return say(tr("%1 The change is saved, but a loss of power could undo it. %2").arg(text, diskProblem(r)), "warning");
+    if (r.what == Result::Beside)
+        return say(tr("%1 But another copy of %2 saved the vault in the same moment. What it saved was kept here: %3. It may hold "
+                      "accounts that are missing now. Close that copy.").arg(text, brandName(), r.where), "warning");
     say(text, kind);
 }
 
@@ -309,7 +333,7 @@ int Controller::retryIn() const
 
 void Controller::createPasscode(const QString &passcode, const QString &confirm)
 {
-    if (m_state != QLatin1String("setup") || m_busy)
+    if (m_state != QLatin1String("setup") || m_busy || !ours())
         return;
     const QString problem = passcodeProblem(passcode);
     if (!problem.isEmpty())
@@ -340,6 +364,8 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
             self->setBusy(false);
             if (!v)
                 return self->say(tr("Could not create the vault. Close other apps to free memory and try again."));
+            if (!self->ours())
+                return v->clearKey();
             // A new vault starts with every attempt, saved for certain before the vault exists, so a count
             // left by an erased or deleted vault can never carry over.
             const int failuresBefore = std::exchange(self->m_failures, 0);
@@ -373,7 +399,7 @@ void Controller::createPasscode(const QString &passcode, const QString &confirm)
 
 void Controller::unlock(const QString &passcode)
 {
-    if (m_state != QLatin1String("locked") || m_busy || retryIn() > 0)
+    if (m_state != QLatin1String("locked") || m_busy || retryIn() > 0 || !ours())
         return;
     loadState(); // a copy that was still running may have counted
     if (m_stateRefused)
@@ -404,7 +430,7 @@ void Controller::unlock(const QString &passcode)
             if (!v)
                 return self->say(tr("Could not check the passcode, so it was not counted. "
                                     "Close other apps to free memory and try again."));
-            if (self->m_epoch != epoch) { // left the foreground meanwhile: unlock again
+            if (!self->ours() || self->m_epoch != epoch) { // or left the foreground meanwhile: unlock again
                 v->clearKey();
                 return;
             }
@@ -430,7 +456,15 @@ void Controller::unlock(const QString &passcode)
                                      .arg(self->diskProblem(counted)));
             }
             if (v->unseal()) {
-                self->resetFailures();
+                // Not open before the disk has the reset for certain. Otherwise a restart brings back the wrong
+                // passcodes before this one, and the next wrong one could erase the vault.
+                if (const Result reset = self->resetFailures(); reset.what != Result::Yes) {
+                    v->clearKey();
+                    emit self->tick();
+                    return self->say(tr("The passcode is right, but %1 stays locked, because the count of wrong passcodes could not be "
+                                        "reset for certain. Until it is, those before still count after a restart. Try again. %2")
+                                         .arg(self->brandName(), self->diskProblem(reset)));
+                }
                 if (v->data.isEmpty()) { // the right passcode, but no vault inside: saving would write over it
                     v->clearKey();
                     self->m_vaultUnreadable = self->m_unknownInside = true;
@@ -454,13 +488,14 @@ void Controller::unlock(const QString &passcode)
     t->start();
 }
 
-void Controller::resetFailures()
+Result Controller::resetFailures()
 {
     m_failures = 0;
     m_lastFailureMs = 0;
-    // Until this is saved the file still counts the attempts, and one wrong passcode after a restart
-    // could erase the vault. The ticker tries again.
-    keepState();
+    const Result r = saveState();
+    m_stateUnsaved = r.what != Result::Yes; // the ticker tries again
+    m_stateRetryMs = 0;
+    return r;
 }
 
 void Controller::onUnlocked(Vault vault)
@@ -506,7 +541,7 @@ QString Controller::unreadableNotice() const
 
 void Controller::eraseUnreadable()
 {
-    if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable)
+    if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable || !ours())
         return;
     if (!m_unknownInside && Vault::readable(vaultPath())) { // its storage is back
         m_vaultUnreadable = false;
@@ -583,6 +618,8 @@ bool Controller::refuseReadOnly()
 Result Controller::saveVault(const QJsonObject &before)
 {
     const Result r = m_readOnly ? Result{} : m_vault->save(m_owner);
+    if (r.what == Result::Beside) // also when the caller says nothing
+        saySaved(r, tr("Saved."));
     if (r)
         return r;
     m_vault->data = before;
@@ -691,7 +728,7 @@ void Controller::removeAccount(const QString &id)
         list.removeAt(listed.at);
         m_vault->data.insert(QStringLiteral("totp"), list);
         const Result r = saveVault(before);
-        if (r.what == Result::Unsure)
+        if (r && r.what != Result::Yes)
             saySaved(r, tr("Removed %1.").arg(listed.entry.title));
         break;
     }

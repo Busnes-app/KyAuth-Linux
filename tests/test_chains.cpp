@@ -191,6 +191,9 @@ private slots:
                 QVERIFY2(!there || stored, where.constData());
                 const QStringList now = there ? holds(stored->data) : QStringList();
                 QVERIFY2(now == t.before || now == t.after, where.constData());
+                if (QByteArray(t.name) == "unlock") // open only once the disk has the reset for certain
+                    QVERIFY2((c.state() == QLatin1String("unlocked")) == (failuresIn(dir.path()) == 0 && certain && !c.m_stateUnsaved),
+                             where.constData());
                 if (c.m_vault)
                     QVERIFY2(c.m_vault->data == stored->data, where.constData());
                 QVERIFY2(there == (c.state() != QLatin1String("setup")), where.constData());
@@ -235,6 +238,65 @@ private slots:
             QVERIFY(QDir(dir.path()).entryList({QStringLiteral("vault.json.*")}, QDir::Files).isEmpty() || how == steps::Ends);
         }
         QVERIFY2(at > 6, QByteArray::number(at).constData()); // the chain has steps at all
+    }
+
+    // Another copy saves during a change that says nothing itself, and its vault cannot go back in place.
+    void aSaveBesideIsNamed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(fill(dir.path(), false, 0));
+        FakeController c(dir.path(), fast, Owner::of(dir.path()));
+        QVERIFY(unlock(c));
+        const QString vault = dir.filePath(QStringLiteral("vault.json"));
+        const QByteArray theirs = bytes(vault) + ' ';
+        steps::healthy();
+        steps::meanwhile = [&](const QByteArray &step) {
+            if (step != "swap")
+                return;
+            QFile f(vault);
+            if (steps::seen.count("swap") == 1)
+                QVERIFY(QFile::remove(vault) && f.open(QIODevice::WriteOnly) && f.write(theirs) == theirs.size());
+            else
+                steps::only = "swap";
+        };
+        const Result r = c.saveVault(c.m_vault->data);
+        steps::healthy();
+        QCOMPARE(r.what, Result::Beside);
+        QCOMPARE(bytes(r.where), theirs);
+        QVERIFY2(c.notice().contains(r.where), qPrintable(c.notice()));
+    }
+
+    // Four wrong passcodes, the right one, and a disk that does not take the reset. The vault stays closed and says so,
+    // so nobody goes on in the belief that the four are forgotten.
+    void theResetComesBeforeTheVault()
+    {
+        for (const char *step : {"swap", "sync the folder"}) {
+            QTemporaryDir dir;
+            QVERIFY(fill(dir.path(), false, 4));
+            FakeController c(dir.path(), fast, Owner::of(dir.path()));
+            c.m_ticker.stop();
+            steps::healthy();
+            const QByteArray bad = QByteArray(step);
+            steps::meanwhile = [bad](const QByteArray &now) { // the count of this try is saved, the reset is not
+                if (now == bad && steps::seen.count(bad) == 2)
+                    steps::only = bad;
+            };
+            QVERIFY(unlock(c));
+            steps::healthy();
+            QCOMPARE(c.state(), QStringLiteral("locked"));
+            QVERIFY(!c.m_vault);
+            QVERIFY2(c.notice().contains(QStringLiteral("stays locked")) && c.notice().contains(QStringLiteral("storage reports an error")),
+                     qPrintable(c.notice()));
+            QCOMPARE(c.noticeKind(), QStringLiteral("danger"));
+            QVERIFY(QFile::exists(dir.filePath(QStringLiteral("vault.json"))));
+            QVERIFY(unlock(c)); // the disk works again
+            QCOMPARE(c.state(), QStringLiteral("unlocked"));
+            QCOMPARE(failuresIn(dir.path()), 0);
+            c.lock();
+            QVERIFY(unlock(c, QStringLiteral("999999x")));
+            QCOMPARE(c.state(), QStringLiteral("locked"));
+            QCOMPARE(failuresIn(dir.path()), 1);
+        }
     }
 
     // A server step gets no answer, whether or not the server did it, or the process ends while waiting.

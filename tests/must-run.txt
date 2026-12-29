@@ -1,16 +1,21 @@
 # Every test that has to run, compared both ways by tests/no-skips.sh: ctest's names, the functions of each test
 # program, and the Flatpak job's tests/test_channel.py. A new, renamed or removed test changes this list too.
 chains
+chains TestChains::aSaveBesideIsNamed
 chains TestChains::theDiskAtEveryStep
+chains TestChains::theResetComesBeforeTheVault
 chains TestChains::theServerAtEveryStep
 controller
 controller TestController::aBlockedCopySaysWhy
 controller TestController::addSheetTakesASetupKey
+controller TestController::aLinkedFolderIsNotFollowed
 controller TestController::aLinkedVaultIsReadOnly
+controller TestController::aLostLockClosesTheVault
 controller TestController::aNewerVaultIsReadOnly
 controller TestController::anotherCopysChangesStay
 controller TestController::answeredBeforeLockDoesNotReturn
 controller TestController::appearancePageSetsTheTheme
+controller TestController::aVaultKeptAsideIsNamed
 controller TestController::confirmationClosesOnLock
 controller TestController::confirmedAccountIsTheStoredOne
 controller TestController::connectShowsTheServerFirst
@@ -77,12 +82,17 @@ crypto TestCrypto::webPushRfc8291Vector
 crypto TestCrypto::webPushRoundTrip
 disk
 disk TestDisk::aChangedFileIsNotReplaced
+disk TestDisk::aDiskWithoutSwapping
 disk TestDisk::aFolderThatCannotBeSynced
 disk TestDisk::aFullDiskIsNamed
+disk TestDisk::aLinkedFolderIsNotOpened
 disk TestDisk::aLockFileHasOneName
 disk TestDisk::aNewFileReplacesNothing
 disk TestDisk::anotherUsersFilesStay
 disk TestDisk::aReplacedFolderIsNoticed
+disk TestDisk::aReplacedLockStopsTheCopy
+disk TestDisk::aSaveInTheSameMomentIsKeptAside
+disk TestDisk::aSaveInTheSameMomentStays
 disk TestDisk::aWriteAtEveryStep
 disk TestDisk::endedBetweenTwoNames
 disk TestDisk::erasingLeavesWhatALinkLeadsTo
@@ -90,10 +100,12 @@ disk TestDisk::erasingNamesTheCopies
 disk TestDisk::erasingStaysInItsFolder
 disk TestDisk::everyFailedLockRefuses
 disk TestDisk::filesAreReadWithALimit
+disk TestDisk::foldersAreMadeWithoutLinks
 disk TestDisk::oneOwnerPerFolder
 disk TestDisk::releasedVersionsLock
 disk TestDisk::removingAtEveryStep
 disk TestDisk::theVaultFileKeepsWhatItDoesNotKnow
+disk TestDisk::whatCannotBeLookedAtStays
 disk TestDisk::whatIsInTheWayStays
 disk TestDisk::whatIsNotChangedKeepsItsBytes
 protocol
@@ -142,6 +154,7 @@ totp TestTotp::rejectsBadUris
 totp TestTotp::requires80BitsAtImportAndGeneration
 totp TestTotp::rfc6238
 two_apps
+two_apps TestTwoApps::aLinkedFolderIsLeftAlone
 two_apps TestTwoApps::besideAnOldKyAuth
 two_apps TestTwoApps::besideAReleasedCopy
 two_apps TestTwoApps::identity

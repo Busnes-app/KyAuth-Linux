@@ -49,7 +49,8 @@
   uncounted and never erases; an unreadable file makes the lock page offer a confirmed
   "Erase <brand name> and start over". The lock page shows the tries left once one has failed.
   A failure time in the future (the clock went back) is moved to now. Creating a
-  passcode saves zero failures before the vault is written.
+  passcode saves zero failures before the vault is written. The right passcode opens the vault only when the reset is
+  on the disk for certain (`Yes`, not `Unsure`).
 - The app locks whenever it leaves the foreground. `lock()` bumps an epoch; a key derivation
   that finishes in an older epoch never opens the vault. An unanswered push request is
   requeued, still encrypted, and re-checked on the next unlock. A challenge ID the server
@@ -61,7 +62,11 @@
 - One process owns the data directory (`ky::Owner`, `src/core/disk.h`, taken in `main()` before anything is read).
   It holds two files with the kernel's lock: `kyauth.lock`, for released versions, and `owner.lock`, which they do
   not know. Released versions use `QLockFile`. It respects the kernel's lock on its file even when the file looks
-  stale, but as it quits it deletes the file by name, whoever holds it by then; `Owner::holds` takes it again.
+  stale, but as it quits it deletes the file by name, whoever holds it by then. When a lock file or the folder is no longer
+  the one that was locked, `Owner::holds` is false for good (`Owner::Lost`): the vault closes, the state is `blocked`, and
+  only a new start works again. Never lock the new file and go on: another copy may have worked in between.
+  The folder itself is opened with `O_NOFOLLOW` and made with `makeFolder`, never `QDir::mkpath`: a link could lead to
+  the other app's data. Folders above it that already exist may be links, as on some systems.
   A lock file is created with `O_EXCL` and never written, cut or deleted: it can be another name of any file. One
   that is there is used only if, on the open and locked descriptor, it is a regular file of this user with one name
   and holds what a lock file holds (nothing, or `QLockFile`'s form for `kyauth.lock`).
@@ -74,8 +79,10 @@
   not confirm it), or refused with nothing changed. Never call `Unsure` saved without saying so, and never undo it in memory. Just before the
   file is put in place it checks the owner, and that the file there is a regular one of this user that still holds
   what was read. A new file is put in place with `RENAME_NOREPLACE` (or `link`). A link is not followed or replaced.
-  Between that check and the rename is a moment in which another program's change can still be lost. If the file has
-  another hard link, that name keeps the old content.
+  A released version writes without asking for the lock while it is open, so a file that is replaced changes places with
+  the new one (`RENAME_EXCHANGE`) and is compared again afterwards. Another content goes back (`Changed`), or gets a
+  name of its own, `<file>.other-copy`, that the person is told (`Beside`). A file system that cannot do this gets a plain
+  rename, and there a change in that moment can be lost. If the file has another hard link, that name keeps the old content.
 - `readFile` has a limit, `kVaultLimit` and `kStateLimit`; nothing larger is read, touched or written.
 - A vault change goes through `saveVault(before)`, which restores the in-memory data if nothing was written.
   `keepJson` keeps the bytes of everything a change leaves alone. `src/core/form.cpp` holds the whole form of the vault, the file around it and `state.json`.
@@ -115,7 +122,9 @@
   the launcher, the bus service and the metadata start. That must be an ELF program, and the mark in any other file
   is a fault.
   What a package exports must be exactly the launcher, bus service, shop entry and icons this source makes, byte for
-  byte and without links. A new exported file needs a line in the check.
+  byte and without links. A new exported file needs a line in the check. The app list that `flatpak build-update-repo`
+  makes (`appstream`, `appstream2`) may hold only KyAuth's entry, as our metainfo gives it, and the icons inside the app;
+  a new kind of element in the metainfo may need a change in `shop_entry`.
   A new permission needs a change in the manifest only. It also refuses
   to pass Krotri Auth for publishing until it has an address and a signing key;
   `tests/test_two_apps.cpp` starts the built app beside an old KyAuth. `tests/data/kyauth-0.5.0` was

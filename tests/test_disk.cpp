@@ -159,6 +159,95 @@ private slots:
         }
     }
 
+    // A released version saves after the last look, just before the two files change places. Its file is the one
+    // that stays, and if it saves again meanwhile, the newest.
+    void aSaveInTheSameMomentStays()
+    {
+        const QByteArray read = "1";
+        for (int saves = 1; saves < 5; ++saves)
+            for (const char *theirs : {"somebody else's ", "", "deleted"}) {
+                QTemporaryDir dir;
+                const QString path = dir.filePath(QStringLiteral("f"));
+                QVERIFY(put(path, read));
+                QByteArray last;
+                steps::meanwhile = [&](const QByteArray &step) {
+                    if (step != "swap" || steps::seen.count("swap") > saves)
+                        return;
+                    last = *theirs ? theirs + QByteArray::number(steps::seen.count("swap")) : QByteArray("");
+                    if (QByteArray(theirs) == "deleted" && steps::seen.count("swap") == saves) {
+                        last = "none";
+                        QVERIFY(QFile::remove(path));
+                        return;
+                    }
+                    QVERIFY(put(path + QStringLiteral(".x"), last)
+                            && ::rename(QFile::encodeName(path + QStringLiteral(".x")).constData(), QFile::encodeName(path).constData()) == 0);
+                };
+                const Result r = writeFile(path, "2", {{}, &read});
+                const QByteArray where = QByteArray::number(saves) + ' ' + theirs + ' ' + QByteArray::number(r.what);
+                steps::healthy();
+                QVERIFY2(r.what == Result::Changed && r.error == 0, where.constData());
+                QVERIFY2(bytes(path) == last, where.constData());
+                QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), last == "none" ? 0 : 1);
+            }
+    }
+
+    // Their file came out and the disk does not put it back. It is kept under a name of its own, and named.
+    void aSaveInTheSameMomentIsKeptAside()
+    {
+        const QByteArray read = "1";
+        for (const bool taken : {false, true}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("f")), aside = path + QStringLiteral(".other-copy");
+            QVERIFY(put(path, read) && (!taken || put(aside, "from before")));
+            steps::healthy();
+            steps::meanwhile = [&](const QByteArray &step) {
+                if (step != "swap")
+                    return;
+                if (steps::seen.count("swap") == 1)
+                    QVERIFY(QFile::remove(path) && put(path, "theirs"));
+                else
+                    steps::only = "swap"; // from here on
+            };
+            const Result r = writeFile(path, "2", {{}, &read});
+            const QByteArray where = QByteArray::number(taken) + ' ' + QByteArray::number(r.error) + ' ' + steps::seen.join(',');
+            steps::healthy();
+            QVERIFY2(r.what == Result::Beside, where.constData());
+            QVERIFY(r);
+            QCOMPARE(bytes(path), QByteArray("2"));
+            QCOMPARE(r.where, taken ? aside + QStringLiteral("-2") : aside);
+            QCOMPARE(bytes(r.where), QByteArray("theirs"));
+            QVERIFY(!taken || bytes(aside) == "from before");
+            const QByteArray two = "2";
+            QCOMPARE(writeFile(path, "3", {{}, &two}).what, Result::Yes); // and no later write takes it away
+            QCOMPARE(bytes(r.where), QByteArray("theirs"));
+            QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), taken ? 3 : 2);
+        }
+    }
+
+    // Where two files cannot change places, the write goes on as it did before.
+    void aDiskWithoutSwapping()
+    {
+        for (const int error : {EINVAL, ENOSYS, EOPNOTSUPP}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("f"));
+            QVERIFY(put(path, "1"));
+            steps::only = "swap";
+            steps::error = error;
+            QCOMPARE(change(path, "2").what, Result::Yes);
+            QCOMPARE(steps::seen.count("rename"), 1);
+            QCOMPARE(bytes(path), QByteArray("2"));
+            // Nothing can be compared afterwards here, so the look before is all there is.
+            steps::meanwhile = [&](const QByteArray &step) {
+                if (step == "sync")
+                    QVERIFY(put(path, "9")); // as long as what was read
+            };
+            QCOMPARE(change(path, "3").what, Result::Changed);
+            steps::healthy();
+            QCOMPARE(bytes(path), QByteArray("9"));
+            QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{QStringLiteral("f")});
+        }
+    }
+
     // Everything that can be at a name this app uses. It is left alone and named, whatever the app wants to do.
     void whatIsInTheWayStays_data()
     {
@@ -212,7 +301,7 @@ private slots:
             QCOMPARE(owner->state(), Owner::Held);
             QVERIFY(::unlink(lock.constData()) == 0 && ::rename(at.constData(), lock.constData()) == 0);
             QVERIFY(!owner->holds());
-            QCOMPARE(owner->inTheWay(), second.filePath(name));
+            QCOMPARE(owner->state(), Owner::Lost);
             QCOMPARE(writeFile(second.filePath(QStringLiteral("f")), "x", {owner}).what, Result::NotOurs);
             QVERIFY(::rename(lock.constData(), at.constData()) == 0);
             QCOMPARE(look(), before);
@@ -296,6 +385,27 @@ private slots:
             }
         QTemporaryDir dir;
         QCOMPARE(removePlain(dir.filePath(QStringLiteral("f"))).what, Result::Yes); // nothing there is fine
+    }
+
+    // The disk does not say what is at the name. Then nothing is decided from it, and nothing is deleted.
+    void whatCannotBeLookedAtStays()
+    {
+        for (const int error : {EIO, EACCES, ELOOP, ENOMEM})
+            for (const bool whole : {false, true}) {
+                QTemporaryDir dir;
+                const QString path = dir.filePath(QStringLiteral("vault.json"));
+                QVERIFY(put(path, vaultText));
+                steps::only = "look";
+                steps::error = error;
+                const Removal r = whole ? removeVault(path) : removePlain(path);
+                const auto seen = steps::seen;
+                steps::healthy();
+                QCOMPARE(r.what, Result::No);
+                QCOMPARE(r.error, error);
+                QCOMPARE(seen.count("look"), 1); // at once
+                QVERIFY(!seen.contains("delete"));
+                QCOMPARE(bytes(path), vaultText);
+            }
     }
 
     // Erasing takes our own entry. What a link leads to, and every other name of the file, is still there: said.
@@ -442,20 +552,6 @@ private slots:
             QVERIFY(!QLockFile(path).tryLock(0));
             QVERIFY(owner->holds());
         }
-        QVERIFY(QFile::remove(path)); // a released one quit
-        QVERIFY(owner->holds());      // taken again
-        QVERIFY(!QLockFile(path).tryLock(0));
-        QVERIFY(QFile::remove(path));
-        {
-            QLockFile faster(path);
-            QVERIFY(faster.tryLock(0));
-            QVERIFY(!owner->holds());
-            Write w;
-            w.owner = owner;
-            QCOMPARE(writeFile(dir.filePath(QStringLiteral("f")), "x", w).what, Result::NotOurs);
-            QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("f"))));
-        }
-        QVERIFY(owner->holds()); // it is gone, so this copy goes on
         owner.reset();
         QVERIFY(QLockFile(path).tryLock(0)); // a released version starts at once, whatever the file says
         for (const char *says : {"", "999999999\nkyauth\n\n", "1\nother\nhost\nid\nid\n"}) {
@@ -463,6 +559,104 @@ private slots:
             QVERIFY(Owner::of(dir.path())->holds());
             QCOMPARE(bytes(path), QByteArray(says)); // read, never written
         }
+    }
+
+    // Once a lock file is gone or another one, a released copy may have worked here. No later state of the
+    // file says that it did not, so this copy stops for good, and only a new start goes on.
+    void aReplacedLockStopsTheCopy()
+    {
+        for (const char *name : {"kyauth.lock", "owner.lock"})
+            for (const char *how : {"gone", "another", "back"}) {
+                QTemporaryDir dir;
+                const QString lock = dir.filePath(QLatin1String(name)), aside = dir.filePath(QStringLiteral("aside")), file = dir.filePath(QStringLiteral("f"));
+                QVERIFY(put(file, "1"));
+                auto owner = Owner::of(dir.path());
+                QVERIFY(owner->holds());
+                QVERIFY(QFile::rename(lock, aside));
+                if (QByteArray(how) == "another") {
+                    QLockFile released(lock);
+                    QVERIFY(released.tryLock(0));
+                    QVERIFY(!owner->holds());
+                }
+                const QByteArray was = "1";
+                QCOMPARE(writeFile(file, "2", {owner, &was}).what, Result::NotOurs);
+                if (QByteArray(how) == "back")
+                    QVERIFY(QFile::rename(aside, lock));
+                QVERIFY(!owner->holds());
+                QCOMPARE(owner->state(), Owner::Lost);
+                QCOMPARE(writeFile(file, "2", {owner, &was}).what, Result::NotOurs);
+                QCOMPARE(removePlain(file, owner).what, Result::NotOurs);
+                QCOMPARE(removeVault(file, owner).what, Result::NotOurs);
+                QCOMPARE(bytes(file), was);
+                owner.reset();
+                QVERIFY(Owner::of(dir.path())->holds());
+            }
+    }
+
+    // A folder that is a link can lead to another app's data. Nothing is opened, made or changed there.
+    void aLinkedFolderIsNotOpened()
+    {
+        QTemporaryDir home;
+        const QString theirs = home.filePath(QStringLiteral("theirs")), mine = home.filePath(QStringLiteral("mine")), vault = theirs + QStringLiteral("/vault.json");
+        QVERIFY(QDir().mkpath(theirs) && put(vault, vaultText) && QFile::link(theirs, mine));
+        for (const char *end : {"", "/", "//", "/."}) {
+            const QString path = mine + QLatin1String(end);
+            QCOMPARE(makeFolder(path), 0); // it is there
+            for (const auto &owner : {Owner::of(path), Owner::watch(path)}) {
+                QCOMPARE(owner->state(), Owner::Failed);
+                QCOMPARE(owner->inTheWay(), mine);
+                QVERIFY(!owner->holds());
+                QCOMPARE(writeFile(mine + QStringLiteral("/f"), "x", {owner}).what, Result::NotOurs);
+            }
+        }
+        QCOMPARE(removeVault(mine + QStringLiteral("/vault.json")).what, Result::No);
+        QCOMPARE(QDir(theirs).entryList(QDir::Files), QStringList{QStringLiteral("vault.json")});
+        QCOMPARE(bytes(vault), vaultText);
+        // It becomes a link while the app runs, even one to the folder that was locked.
+        const QString own = home.filePath(QStringLiteral("own")), moved = home.filePath(QStringLiteral("moved"));
+        QVERIFY(QDir().mkpath(own));
+        const auto owner = Owner::of(own);
+        QVERIFY(owner->holds());
+        QVERIFY(QDir().rename(own, moved) && QFile::link(moved, own));
+        QVERIFY(!owner->holds());
+        QCOMPARE(owner->state(), Owner::Lost);
+    }
+
+    void foldersAreMadeWithoutLinks()
+    {
+        QTemporaryDir home;
+        const QString path = home.filePath(QStringLiteral("a/b/c"));
+        QCOMPARE(makeFolder(path + QLatin1Char('/')), 0);
+        QCOMPARE(makeFolder(path), 0);
+        for (const char *made : {"a", "a/b", "a/b/c"}) {
+            struct stat s;
+            QVERIFY(::lstat(QFile::encodeName(home.filePath(QLatin1String(made))).constData(), &s) == 0 && S_ISDIR(s.st_mode));
+            QCOMPARE(int(s.st_mode & 0777), 0700);
+        }
+        // Links that lead nowhere: nothing is made where they lead, neither for the folder nor for one above it.
+        const QString away = home.filePath(QStringLiteral("away")), link = home.filePath(QStringLiteral("link"));
+        QVERIFY(QFile::link(away, link));
+        for (const QString &under : {link, link + QStringLiteral("/x"), link + QStringLiteral("/x/y")})
+            QVERIFY2(makeFolder(under) != 0, qPrintable(under));
+        QVERIFY(!QFileInfo::exists(away));
+        // Or a link takes the name just before the folder is made.
+        const QString late = home.filePath(QStringLiteral("late"));
+        QVERIFY(QDir().mkpath(away));
+        steps::healthy();
+        steps::meanwhile = [&](const QByteArray &step) {
+            if (step == "make a folder" && steps::seen.count(step) == 1)
+                QVERIFY(QFile::link(away, late));
+        };
+        const int refused = makeFolder(late + QStringLiteral("/x"));
+        steps::healthy();
+        QCOMPARE(refused, ENOTDIR);
+        QVERIFY(QDir(away).isEmpty());
+        // Somebody's home on another disk is their own choice.
+        QVERIFY(QDir().mkpath(away));
+        QCOMPARE(makeFolder(link + QStringLiteral("/x/y")), 0);
+        QVERIFY(QFileInfo(away + QStringLiteral("/x/y")).isDir());
+        QVERIFY(put(home.filePath(QStringLiteral("file")), ""));
+        QCOMPARE(makeFolder(home.filePath(QStringLiteral("file/x"))), ENOTDIR);
     }
 
     // Another name of any file, also of one that looks like a lock file, is not taken for one.
@@ -488,7 +682,14 @@ private slots:
         const auto owner = Owner::of(folder);
         QVERIFY(QDir().rename(folder, home.filePath(QStringLiteral("moved"))) && QDir().mkpath(folder));
         QVERIFY(!owner->holds());
-        QCOMPARE(Owner::of(folder)->state(), Owner::Held);
+        QCOMPARE(owner->state(), Owner::Lost);
+        const auto next = Owner::of(folder);
+        QCOMPARE(next->state(), Owner::Held);
+        // Also when the lock files are in the new folder.
+        QVERIFY(QDir().rename(folder, home.filePath(QStringLiteral("moved again"))) && QDir().mkpath(folder));
+        for (const char *lock : {"/kyauth.lock", "/owner.lock"})
+            QVERIFY(QFile::rename(home.filePath(QStringLiteral("moved again")) + QLatin1String(lock), folder + QLatin1String(lock)));
+        QVERIFY(!next->holds());
         QCOMPARE(QDir(folder).entryList(QDir::Files), (QStringList{QStringLiteral("kyauth.lock"), QStringLiteral("owner.lock")}));
     }
 

@@ -1,7 +1,6 @@
 #include "controller.h"
 #include "theme.h"
 
-#include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -143,7 +142,7 @@ int main(int argc, char *argv[])
     const QString dataDir = smoke ? smokeDir.path()
                                   : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                                         + QLatin1Char('/') + appDir;
-    QDir().mkpath(dataDir);
+    ky::makeFolder(dataDir);
     const auto owner = ky::Owner::of(dataDir);
     const bool held = owner->state() == ky::Owner::Held; // if not, the window says why and does nothing else
     if (!held)
@@ -157,6 +156,11 @@ int main(int argc, char *argv[])
     QSslConfiguration::setDefaultConfiguration(tls);
     // Smoke runs use a cheap KDF; the real one costs 128 MiB.
     Controller controller(dataDir, smoke ? ky::ScryptParams{1024, 8, 1} : ky::ScryptParams{}, owner);
+
+    QObject::connect(&controller, &Controller::stateChanged, &controller, [owner] {
+        if (owner->state() == ky::Owner::Lost)
+            std::fprintf(stderr, KY_BRAND_NAME " stopped: its lock file or data folder was replaced.\n");
+    });
 
 #ifdef KYAUTH_QR
     QZXing::registerQMLTypes();
@@ -182,5 +186,5 @@ int main(int argc, char *argv[])
     else if (held)
         controller.startPush();
     const int code = app.exec();
-    return held ? code : 1;
+    return owner->state() == ky::Owner::Held ? code : 1;
 }

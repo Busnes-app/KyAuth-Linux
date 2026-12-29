@@ -37,8 +37,8 @@ class Controller : public QObject {
     Q_PROPERTY(QString pushStatus READ pushStatus NOTIFY pushStatusChanged)
     Q_PROPERTY(QString pushState READ pushState NOTIFY pushStatusChanged)   // ready | waiting | error
     Q_PROPERTY(QVariantMap challenge READ challenge NOTIFY tick)
-    // Why the app does not even open its data folder; only in the state "blocked".
-    Q_PROPERTY(QString blocked READ blocked CONSTANT)
+    // Why the app does not even open its data folder, or stopped using it; only in the state "blocked".
+    Q_PROPERTY(QString blocked READ blocked NOTIFY stateChanged)
     Q_PROPERTY(bool ubuntuTouch READ ubuntuTouch CONSTANT)
     Q_PROPERTY(bool qrScanner READ qrScanner CONSTANT)
     Q_PROPERTY(QString license READ license CONSTANT)
@@ -126,6 +126,8 @@ signals:
 
 private:
     void setState(const QString &s);
+    // False when the data folder is no longer this copy's. Then the app is locked and "blocked" until a new start.
+    bool ours();
     void setBusy(bool b);
     // `kind` only colours the notice: danger | warning | success | info.
     void say(const QString &text, const char *kind = "danger");
@@ -149,7 +151,7 @@ private:
     bool vaultThere() const; // also when it cannot be read, or is a link to storage that is away
     void dropPairing(const QString &notice);
     QString unreadableNotice() const;
-    void resetFailures();
+    ky::Result resetFailures(); // tried again until the disk confirms it
     void onUnlocked(ky::Vault vault);
 
     std::optional<ky::PushCredential> currentPush() const;

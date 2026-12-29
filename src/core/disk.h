@@ -18,12 +18,13 @@ struct Result {
         Taken,   // a new file was asked for and there is one already; nothing changed
         Changed, // the file is not the one that was read before; nothing changed
         NotOurs, // the folder or its lock is no longer this copy's; nothing changed
+        Beside,  // done, but another program had saved the file in the same moment: that one is now at `where`
         InTheWay, // what is at `where` was not made by this app, or cannot be told; nothing changed
     };
     What what = No;
     int error = 0; // errno, or 0 when there is none
     QString where = {};
-    explicit operator bool() const { return what == Yes || what == Unsure; }
+    explicit operator bool() const { return what == Yes || what == Unsure || what == Beside; }
 };
 
 // A whole file, read with a limit. It opens no pipe or device and never waits.
@@ -42,18 +43,23 @@ struct Content {
 constexpr qint64 kVaultLimit = 16 << 20, kStateLimit = 1 << 20;
 Content readFile(const QString &path, qint64 limit, bool follow);
 
+// Makes a folder, with those above it that are missing. 0 or errno. No folder it makes is ever a link, and nothing
+// is made where a link leads.
+int makeFolder(const QString &path);
+
 // Makes this process the only one that works in a folder, for as long as the object lives. It holds two
 // files with the kernel's lock and never writes to them or deletes them: a lock file can be another name of
-// any other file. `kyauth.lock` is QLockFile's in released versions: they take it for stale by its process ID or
-// its age, but they never delete it while another process holds the kernel's lock. They do delete it by name
-// as they quit, whoever holds it by then. So there is also `owner.lock`, which only this version and later ones
-// know.
+// any other file. A folder that is a link is not opened: it may lead to another app's data. `kyauth.lock` is
+// QLockFile's in released versions: they take it for stale by its process ID or its age, but they never delete it
+// while another process holds the kernel's lock. They do delete it by name as they quit, whoever holds it by then.
+// So there is also `owner.lock`, which only this version and later ones know.
 class Owner {
 public:
     enum State {
         Held,
         Running, // another copy, released or new, has the folder
         Failed,  // it could not be locked at all; see error() and inTheWay()
+        Lost,    // the folder or a lock file is not the one that was locked any more, so another copy may be at work
     };
     static std::shared_ptr<Owner> of(const QString &folder);
     // Only notices when the folder is replaced at its path. For tests, which drive several in one process.
@@ -64,10 +70,11 @@ public:
 
     State state() const { return m_state; }
     int error() const { return m_error; }
-    // What is at a lock file's name and is no lock file of this app; "" when that is not the reason.
+    // What is at a lock file's name and is no lock file of this app, or the folder when that is a link;
+    // "" when that is not the reason.
     QString inTheWay() const { return m_inTheWay; }
-    // The folder at the path is still the one that was locked. A lock file that somebody deleted is taken
-    // again; false when another copy was faster. Call it from one thread.
+    // The folder and the lock files at their paths are still those that were locked. Once they are not, this is
+    // false for good: in between another copy may have worked here, so only a new start may. Call it from one thread.
     bool holds();
 
 private:

@@ -188,6 +188,32 @@ private slots:
 #endif
     }
 
+    // This app's own folder is a link to where KyAuth keeps its vault, or for KyAuth to another folder with one. The
+    // window says so, and nothing there is read, made or changed.
+    void aLinkedFolderIsLeftAlone()
+    {
+#if KY_BRAND_KROTRI
+        const QString name = QStringLiteral("kyauth");
+#else
+        const QString name = QStringLiteral("elsewhere");
+#endif
+        QTemporaryDir home;
+        const QString data = home.filePath(QStringLiteral(".local/share/")), theirs = data + name;
+        QVERIFY(putOldVault(theirs));
+        QVERIFY(QFile::link(name, home.filePath(myFolder))); // relative, as `ln -s` makes them
+        const auto before = contents(theirs);
+        QCOMPARE(before.size(), 2);
+        const QDateTime changed = QFileInfo(theirs).lastModified();
+        QTRY_VERIFY(!onTheBus());
+        App app(home.path());
+        QTRY_VERIFY_WITH_TIMEOUT(app.said.contains("could not lock its data folder"), 15000);
+        QVERIFY(!app.waitForFinished(2000)); // its window says why
+        QVERIFY(!onTheBus());
+        QCOMPARE(contents(theirs), before);
+        QCOMPARE(QFileInfo(theirs).lastModified(), changed);
+        QCOMPARE(ky::Owner::of(theirs)->state(), ky::Owner::Held);
+    }
+
     // A second copy of the same app only says that the first is open, and reads nothing, however long the first
     // has been open.
     void secondCopyReadsNothing()
@@ -296,10 +322,20 @@ private slots:
             QFile::remove(lock(dir)); // what the end of `old` does; it is killed so that it happens once
             old->kill();
             QVERIFY(old->waitForFinished());
-            QVERIFY(opens(now, dir)); // taken again within a second
+            // Another released one could have worked here since, so this one stops, and a new start goes on.
+            QVERIFY(QTest::qWaitFor([&] { return now.said.contains("stopped: its lock file or data folder was replaced"); }, 15000));
             App third(dir.path(), released);
-            QVERIFY(third.waitForFinished(15000));
-            QVERIFY(running(third.said.constData()));
+            QVERIFY(opens(third, dir));
+            const auto before = contents(dir.filePath(myFolder));
+            QVERIFY(!now.waitForFinished(2500)); // its window says why
+            QCOMPARE(contents(dir.filePath(myFolder)), before);
+            now.terminate();
+            QVERIFY(now.waitForFinished());
+            QVERIFY(QFile::exists(lock(dir)));
+            third.terminate();
+            QVERIFY(third.waitForFinished());
+            App again(dir.path());
+            QVERIFY(opens(again, dir));
         }
     }
 

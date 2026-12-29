@@ -886,6 +886,102 @@ private slots:
         QVERIFY2(none.blocked().contains(QStringLiteral("could not lock")), qPrintable(none.blocked()));
     }
 
+    // The data folder is a link: nothing is read through it, and the page says what to do.
+    void aLinkedFolderIsNotFollowed()
+    {
+        QTemporaryDir home;
+        const QString theirs = home.filePath(QStringLiteral("theirs")), mine = home.filePath(QStringLiteral("mine"));
+        QVERIFY(QDir().mkpath(theirs) && Vault::create(theirs + QStringLiteral("/vault.json"), pass, fast));
+        QVERIFY(QFile::setPermissions(theirs, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ExeOther));
+        const auto rights = QFile::permissions(theirs);
+        QVERIFY(QFile::link(theirs, mine));
+        for (const auto &owner : {Owner::of(mine), std::shared_ptr<Owner>()}) {
+            FakeController c(mine, fast, owner);
+            QCOMPARE(c.state(), QStringLiteral("blocked"));
+            QVERIFY2(c.blocked().contains(QStringLiteral("is a link")) && c.blocked().contains(mine), qPrintable(c.blocked()));
+            c.unlock(pass);
+            QVERIFY(!c.busy());
+        }
+        QCOMPARE(QDir(theirs).entryList(QDir::Files), QStringList{QStringLiteral("vault.json")});
+        QCOMPARE(QFile::permissions(theirs), rights);
+    }
+
+    // The lock file goes while the vault is open: it closes by itself, and nothing works before a new start.
+    void aLostLockClosesTheVault()
+    {
+        QTemporaryDir dir;
+        const QString vault = dir.filePath(QStringLiteral("vault.json")), state = dir.filePath(QStringLiteral("state.json"));
+        QByteArray vaultBefore, stateBefore;
+        {
+            FakeController c(dir.path(), fast, Owner::of(dir.path()));
+            Theme theme(dir.filePath(QStringLiteral("theme.ini")));
+            QQmlApplicationEngine engine;
+            engine.rootContext()->setContextProperty(QStringLiteral("controller"), &c);
+            engine.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+            engine.setInitialProperties({{QStringLiteral("width"), 360}, {QStringLiteral("height"), 720}});
+            engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+            QVERIFY(window);
+            setUp(c);
+            QVERIFY(c.addAccount(QStringLiteral("otpauth://totp/Bank?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")));
+            vaultBefore = bytes(vault);
+            stateBefore = bytes(state);
+            QVERIFY(QFile::remove(dir.filePath(QStringLiteral("kyauth.lock"))));
+            QTRY_COMPARE(c.state(), QStringLiteral("blocked")); // within a second or so
+            QVERIFY(!c.m_vault);
+            QVERIFY(c.accounts().isEmpty() && c.notice().isEmpty());
+            QTRY_VERIFY(item(window, "blocked"));
+            QVERIFY(item(window, "blocked")->property("text").toString().contains(QStringLiteral("deleted or replaced")));
+            if (qEnvironmentVariableIsSet("KYAUTH_TEST_CAPTURE_DIR")) {
+                QTest::qWait(100);
+                window->grabWindow().save(qEnvironmentVariable("KYAUTH_TEST_CAPTURE_DIR") + QStringLiteral("/lost-lock.png"));
+            }
+            c.unlock(pass);
+            c.createPasscode(pass, pass);
+            c.eraseUnreadable();
+            QVERIFY(!c.busy());
+            QVERIFY(!c.saveState());
+            QCOMPARE(bytes(vault), vaultBefore);
+            QCOMPARE(bytes(state), stateBefore);
+        }
+
+        // The same while a passcode is being checked, and before any tick.
+        for (const char *what : {"unlock", "before"}) {
+            FakeController next(dir.path(), fast, Owner::of(dir.path()));
+            next.m_ticker.stop();
+            QCOMPARE(next.state(), QStringLiteral("locked"));
+            const bool before = QByteArray(what) == "before";
+            if (before)
+                QVERIFY(QFile::remove(dir.filePath(QStringLiteral("kyauth.lock"))));
+            next.unlock(pass);
+            QCOMPARE(next.busy(), !before);
+            if (!before)
+                QVERIFY(QFile::remove(dir.filePath(QStringLiteral("kyauth.lock"))));
+            QTRY_VERIFY(!next.busy());
+            QCOMPARE(next.state(), QStringLiteral("blocked"));
+            QVERIFY(!next.m_vault);
+        }
+        QCOMPARE(bytes(vault), vaultBefore);
+        // And while the first vault is being made.
+        QTemporaryDir empty;
+        FakeController first(empty.path(), fast, Owner::of(empty.path()));
+        first.createPasscode(pass, pass);
+        QVERIFY(first.busy() && QFile::remove(empty.filePath(QStringLiteral("kyauth.lock"))));
+        QTRY_VERIFY(!first.busy());
+        QCOMPARE(first.state(), QStringLiteral("blocked"));
+        QVERIFY(!QFile::exists(empty.filePath(QStringLiteral("vault.json"))));
+    }
+
+    // Another copy's vault that could not be put back is named, also where a save says nothing by itself.
+    void aVaultKeptAsideIsNamed()
+    {
+        QTemporaryDir dir;
+        FakeController c(dir.path(), fast);
+        c.saySaved({Result::Beside, 0, QStringLiteral("/x/vault.json.other-copy")}, QStringLiteral("Added Bank."), "success");
+        QVERIFY2(c.notice().startsWith(QStringLiteral("Added Bank.")) && c.notice().contains(QStringLiteral("/x/vault.json.other-copy")), qPrintable(c.notice()));
+        QCOMPARE(c.noticeKind(), QStringLiteral("warning"));
+    }
+
     // The passcode opens the file, but there is no vault inside: saving would write over what is there.
     void unknownContentsAreNeverWrittenOver()
     {
@@ -933,7 +1029,7 @@ private slots:
         QCOMPARE(bytes(vault), QByteArray("the other copy's"));
     }
 
-    // Opened, but the count of wrong passcodes could not be reset on the disk: it is tried again.
+    // The count of wrong passcodes could not be reset on the disk: it is tried again.
     void resetCountReachesTheDisk()
     {
         QTemporaryDir dir;
@@ -942,7 +1038,7 @@ private slots:
         const QString state = dir.filePath(QStringLiteral("state.json"));
         QVERIFY(QFile::remove(state) && QDir().mkpath(state)); // nothing can be saved there
         c.m_failures = 4;
-        c.resetFailures();
+        QVERIFY(!c.resetFailures());
         QVERIFY(QDir().rmdir(state));
         QTRY_VERIFY(QFile::exists(state));
         QCOMPARE(QJsonDocument::fromJson(bytes(state)).object().value(QStringLiteral("failures")).toInt(-1), 0);

@@ -63,11 +63,12 @@ CredentialProvider) are not ported.
   Refusals must send no HTTP bytes; weak fixtures need successful low-security
   controls. It uses the OpenSSL CLI for throwaway certificates, not live secrets.
 - `disk` puts a link, a hard link, a folder, another user's file, a file of a newer version and other things at each name
-  the app uses, and compares what is there afterwards. A new file name gets a row.
+  the app uses, and compares what is there afterwards. A new file name gets a row. It also lets another program save, or replace the
+  lock file or the folder, in the middle of a write.
 - `disk` and `chains` spoil each disk call in turn (`tests/disk_steps.h`): it fails, it works and says no, or
   nothing is written from there on. `chains` then starts the app again and compares.
 - `two_apps` starts the built app in a home that holds v0.5.0's data (`tests/data/kyauth-0.5.0`): KyAuth
-  uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, one from a release beside it
+  uses it, Krotri Auth leaves it alone. It also covers a second copy of the same app, one from a release beside it, a data folder that is a link
   (`-DKYAUTH_RELEASED_APPS=<folder with v0.4.2/kyauth and v0.5.0/kyauth, built from those tags>`; CI builds both), a start after a crash,
   what a notification says while locked, and that no compiled QML reaches the user's cache.
 - `tests/must-run.txt` lists every test program and test function. CI runs CTest as an ordinary user, then
@@ -78,8 +79,9 @@ CredentialProvider) are not ported.
 - A test on a session bus starts through `tests/private-session.sh`, which gives it its own `XDG_RUNTIME_DIR` too.
 - `tests/test_channel.py` (needs `cmake`, `flatpak`, `ostree` and `dpkg-deb`; run by the Flatpak job) checks
   `scripts/check-channel.py`, which keeps Krotri Auth out of KyAuth's channel, and unpublished until it
-  has an address and a signing key. Every refusal is tested for its reason, and a file that cannot be read
-  ends with its own exit code. `tests/wrong_bundle.py` does it with both real Flatpaks; the x86_64 Flatpak job builds
+  has an address and a signing key. It covers the packages and the app list that shops read
+  (`appstream*`). Every refusal is tested for its reason, and a file that cannot be read
+  ends with its own exit code. `tests/wrong_bundle.py` does it with both real Flatpaks and the real app list; the x86_64 Flatpak job builds
   Krotri Auth for that. GitHub's flatpak is 1.14, which writes some things differently: a change to the check must
   pass there, not only on your own machine.
 - `unifiedpush` drives the real connector over an owned `dbus-run-session`, with

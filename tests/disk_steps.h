@@ -6,6 +6,7 @@
 #include <QByteArrayList>
 #include <cerrno>
 #include <cstdarg>
+#include <cstdio>
 #include <fcntl.h>
 #include <functional>
 #include <sys/stat.h>
@@ -70,6 +71,8 @@ int __real_link(const char *from, const char *to);
 int __real_unlink(const char *path);
 int __real_unlinkat(int dir, const char *name, int flags);
 int __real_flock(int fd, int operation);
+int __real_fstatat(int dir, const char *name, struct stat *s, int flags);
+int __real_mkdirat(int dir, const char *name, mode_t mode);
 
 inline __attribute__((used)) int __wrap_open(const char *path, int flags, ...)
 {
@@ -104,7 +107,7 @@ inline __attribute__((used)) int __wrap_rename(const char *from, const char *to)
 }
 inline __attribute__((used)) int __wrap_renameat2(int fromDir, const char *from, int toDir, const char *to, unsigned flags)
 {
-    return steps::step("rename new", [=] { return __real_renameat2(fromDir, from, toDir, to, flags); });
+    return steps::step(flags & RENAME_EXCHANGE ? "swap" : "rename new", [=] { return __real_renameat2(fromDir, from, toDir, to, flags); });
 }
 inline __attribute__((used)) int __wrap_link(const char *from, const char *to)
 {
@@ -121,5 +124,13 @@ inline __attribute__((used)) int __wrap_unlinkat(int dir, const char *name, int 
 inline __attribute__((used)) int __wrap_flock(int fd, int operation)
 {
     return steps::step("lock", [=] { return __real_flock(fd, operation); });
+}
+inline __attribute__((used)) int __wrap_fstatat(int dir, const char *name, struct stat *s, int flags)
+{
+    return steps::step("look", [=] { return __real_fstatat(dir, name, s, flags); });
+}
+inline __attribute__((used)) int __wrap_mkdirat(int dir, const char *name, mode_t mode)
+{
+    return steps::step("make a folder", [=] { return __real_mkdirat(dir, name, mode); });
 }
 }
