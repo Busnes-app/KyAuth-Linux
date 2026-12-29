@@ -112,7 +112,7 @@ only by scrypt and the passcode's strength. The README says so and asks for a pa
 | Secrets at rest | AES-256-GCM under a scrypt key (N=2^17, r=8, p=1), random 16-byte salt, fixed associated data, file mode 0600, atomic write | `src/core/vault.cpp`, `src/core/crypto.cpp` (`scrypt`, `aesGcmSeal`) |
 | Tampered vault demanding huge work | scrypt parameters bounded on open (N ≤ 2^18 and a power of two, N < 2^(16r), r ≤ 8, p = 1, 16-byte salt) | `readHeader` (`src/core/vault.cpp`), used by `Vault::readable` and `Vault::derive` |
 | Passcode guessing on the phone | Delays of 5, 30 and 300 s before the 3rd to 5th tries; the 5th failure erases data; the attempt is saved before it is checked. An attempt the disk did not confirm, a failed key derivation, or a vault file that cannot be read or has an unknown format, is uncounted and never erases | `retryDelaySeconds`, `kWipeAfterFailures` (`src/core/vault.h`), `Vault::readable`, `Vault::derive`, `Vault::unseal`, `Controller::unlock`; `tests/test_vault.cpp`, `tests/test_controller.cpp` |
-| A vault lost to another copy, a newer format or a crash | One owner per folder; no write to a vault with a part this version does not know, or to one that no longer holds what was read (see the residual risk); a file that another copy saved in the same moment is put back or kept beside; a copy whose lock file was replaced stops; a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `Vault::known`, `src/core/form.cpp`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
+| A vault lost to another copy, a newer format or a crash | One owner per folder; no write to a vault with a part this version does not know, or to one that no longer holds what was read (see the residual risk); a file that another copy saved in the same moment is put back or kept beside, and is never the one an erase deletes; a copy whose lock file was replaced stops; a new vault never replaces a file; every write checked at each step | `Owner`, `writeFile`, `keepJson`, `Vault::known`, `src/core/form.cpp`; `tests/test_disk.cpp`, `tests/test_chains.cpp`, `tests/test_two_apps.cpp` |
 | Somebody else's file at a name this app uses (a link, a hard link, a folder) | A data folder that is a link is not opened; lock files are never written or deleted; a link is never written through; an erase removes only the entry in the app's folder and names what is left; half-written files have a name of their own | `Owner`, `makeFolder`, `writeFile`, `removeVault`, `removePlain`, `Theme::save`; `tests/test_disk.cpp`, `tests/test_controller.cpp` |
 | A huge file in place of the vault | More than 16 MB is not read | `readFile`, `kVaultLimit`; `sizes` in `tests/test_controller.cpp` |
 | Weak passcodes | At least 6 characters; common and sequential PINs refused | `passcodeProblem` |
@@ -145,8 +145,8 @@ affected by SHA-1's collision weakness.
   there. The app shows and answers nothing of it.
 - **A copy of a released version that was open already** and lost its lock file works beside this one. This one
   compares the vault before and after it replaces it, and keeps what the other one saved. The released one does not
-  look: what it saves later replaces what this one saved. On a file system that cannot exchange two files there is
-  also a short moment in which its change can be lost.
+  look: what it saves later replaces what this one saved. If it saves twice while this one is changing the vault, the
+  newest of its two files is the one that stays.
 - **An erase leaves copies.** Backups, other names of the vault file and what a link led to stay, with the codes in
   them. The app names what it finds in its own folder and where a link led; it does not search the phone.
 - **A failing disk.** When the storage does not confirm a write, the app says so. It cannot make it hold.

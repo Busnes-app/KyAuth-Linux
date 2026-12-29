@@ -10,6 +10,8 @@
 - **"Its lock file or its data folder was deleted or replaced":** KyAuth stopped, because another copy may be using the vault. An older version does this as it closes. Close every copy, then start KyAuth again.
 - **"KyAuth's data folder is a link":** KyAuth opens only a real folder, so nothing was read or changed. If you moved the folder and left a link, close KyAuth and put the folder itself in the place of the link.
 - **"Another copy of KyAuth saved the vault in the same moment":** both vaults are there, and the message names the second file. Close the other copy, which is an older version. Keep the named file until you know that no account is missing.
+- **"That vault was not erased":** another copy of KyAuth, an older version, saved the vault just as this one was erasing it. Close that copy, then unlock KyAuth. The wrong passcodes before still count, so one more may erase the vault.
+- **"Stopped in the middle of a change and found two vaults":** KyAuth uses the vault in its place, and the message names the other file. Keep that file until you know that no account is missing.
 - **"The passcode is right, but KyAuth stays locked":** the storage did not confirm that the count of wrong passcodes was reset. Free some space and try again.
 - **"The phone's storage reports an error":** nothing was erased, and a passcode that was not checked was not counted. Restart the phone. If the message stays, copy the folder it names to another device: the storage may be failing.
 - **"Codes only: nothing can be changed":** the text below it says why. Either a newer KyAuth wrote the vault: install the newest version. Or the vault is a link to a file somewhere else: put the file itself in the place of the link, with KyAuth closed.

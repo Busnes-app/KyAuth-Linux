@@ -81,8 +81,10 @@
   what was read. A new file is put in place with `RENAME_NOREPLACE` (or `link`). A link is not followed or replaced.
   A released version writes without asking for the lock while it is open, so a file that is replaced changes places with
   the new one (`RENAME_EXCHANGE`) and is compared again afterwards. Another content goes back (`Changed`), or gets a
-  name of its own, `<file>.other-copy`, that the person is told (`Beside`). A file system that cannot do this gets a plain
-  rename, and there a change in that moment can be lost. If the file has another hard link, that name keeps the old content.
+  name of its own, `<file>.other-copy`, that the person is told (`Beside`). Where the
+  file system cannot do this, the old file is taken away to `takenName`, compared there, and the new one put in place only
+  if the name is still free. A process that ends in between leaves it there: `finishTaken` puts it back at the start, before
+  anything looks for the file. Never use a plain rename onto a file. If the file has another hard link, that name keeps the old content.
 - `readFile` has a limit, `kVaultLimit` and `kStateLimit`; nothing larger is read, touched or written.
 - A vault change goes through `saveVault(before)`, which restores the in-memory data if nothing was written.
   `keepJson` keeps the bytes of everything a change leaves alone. `src/core/form.cpp` holds the whole form of the vault, the file around it and `state.json`.
@@ -93,7 +95,8 @@
 - An erase removes only the entry `vault.json` in our folder, a link or this user's regular file, then our own
   half-written file and `state.json`. What a link leads to, another name of the file, and files in the folder that are
   named after the vault or have its format stay, and the person is told so. The vault goes first; if that fails, the count
-  of wrong passcodes stays. An opened vault with nothing readable inside stays locked.
+  of wrong passcodes stays. `removeVault` takes the entry to `takenName` first and deletes it only if it is the vault that
+  was judged (`SameVault`). Another one goes back, stays (`Changed`), and the person is told. An opened vault with nothing readable inside stays locked.
 - `tests/test_chains.cpp` stops every chain at every disk step. A new chain, or a new disk call in
   `src/core/disk.cpp`, gets a row there or a `--wrap` in `CMakeLists.txt`.
 - `accounts()` leaves out entries this version cannot read; `unreadableAccounts` counts them, the vault page
