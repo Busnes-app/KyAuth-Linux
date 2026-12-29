@@ -221,15 +221,18 @@ struct Saved {
             return;
         lines = file.bytes.isEmpty() ? QList<QByteArray>{"[General]", ""} : file.bytes.split('\n');
         head = int(lines.indexOf("[General]"));
-        for (int i = head + 1; head >= 0 && i < lines.size() && !lines.at(i).startsWith('['); ++i) {
+        int i = head + 1;
+        while (head >= 0 && i < lines.size() && !lines.at(i).startsWith('[')) {
             const QString value = QString::fromUtf8(lines.at(i).mid(5)).trimmed();
             if (lines.at(i).startsWith("pair="))
                 pair = value;
             else if (lines.at(i).startsWith("mode="))
                 mode = value;
-            else
+            else {
+                ++i;
                 continue;
-            lines.removeAt(i--); // the choice is written anew, and everything else in the file stays
+            }
+            lines.removeAt(i); // the choice is written anew, and everything else in the file stays
         }
     }
 };

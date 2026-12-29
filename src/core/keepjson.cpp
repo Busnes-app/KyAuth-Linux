@@ -23,12 +23,14 @@ QVector<QByteArray> cut(const QByteArray &text, char at)
 {
     QVector<QByteArray> parts;
     int depth = 0, from = 0;
-    bool quoted = false;
+    bool quoted = false, escaped = false;
     for (int i = 0; i < text.size(); ++i) {
         const char c = text.at(i);
-        if (quoted) {
+        if (escaped) {
+            escaped = false;
+        } else if (quoted) {
             if (c == '\\')
-                ++i;
+                escaped = true;
             else
                 quoted = c != '"';
         } else if (c == '"') {
