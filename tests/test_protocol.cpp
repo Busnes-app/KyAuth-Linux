@@ -124,6 +124,16 @@ private slots:
         QVERIFY(!parseChallenge(push(now + 1000).replace("mfa_challenge", "other"), d, u, now));
     }
 
+    // Everything docs/push-contract.md names may be there. One member more, and it is another message.
+    void unknownFieldsAreRefused()
+    {
+        const QString d = QStringLiteral("d-456"), u = QStringLiteral("u-123");
+        const auto with = [](const char *more) { return push(2000).replace("{", QByteArray("{") + more + ","); };
+        QVERIFY(parseChallenge(with("\"username\":\"alice\""), d, u, 1000));
+        for (const char *more : {"\"later\":\"x\"", "\"later\":1", "\"Purpose\":\"login\"", "\"purpose \":\"login\"", "\"\":\"\"", "\"username\":1"})
+            QVERIFY2(!parseChallenge(with(more), d, u, 1000), more);
+    }
+
     void pairingQr()
     {
         QString err;

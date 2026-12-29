@@ -251,8 +251,13 @@ std::optional<Challenge> parseChallenge(const QByteArray &json, const QString &d
     if (!doc.isObject() || deviceId.isEmpty() || userId.isEmpty())
         return std::nullopt;
     const QJsonObject o = doc.object();
+    // All that docs/push-contract.md names. `username` comes from newer servers and is not used here.
+    static const QStringList known{QStringLiteral("type"), QStringLiteral("title"), QStringLiteral("body"),
+                                   QStringLiteral("challengeId"), QStringLiteral("deviceId"), QStringLiteral("deviceUserId"),
+                                   QStringLiteral("purpose"), QStringLiteral("expiresAtEpochMs"),
+                                   QStringLiteral("devicePlatform"), QStringLiteral("username")};
     for (auto it = o.begin(); it != o.end(); ++it)
-        if (!it.value().isString())
+        if (!known.contains(it.key()) || !it.value().isString())
             return std::nullopt;
 
     Challenge c;

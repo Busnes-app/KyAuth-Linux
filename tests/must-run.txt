@@ -76,10 +76,10 @@ crypto TestCrypto::webPushRejectsTamperingAndWrongKeys
 crypto TestCrypto::webPushRfc8291Vector
 crypto TestCrypto::webPushRoundTrip
 disk
-disk TestDisk::aLockFileHasOneName
 disk TestDisk::aChangedFileIsNotReplaced
 disk TestDisk::aFolderThatCannotBeSynced
 disk TestDisk::aFullDiskIsNamed
+disk TestDisk::aLockFileHasOneName
 disk TestDisk::aNewFileReplacesNothing
 disk TestDisk::anotherUsersFilesStay
 disk TestDisk::aReplacedFolderIsNoticed
@@ -110,6 +110,7 @@ protocol TestProtocol::registration
 protocol TestProtocol::registrationBodies
 protocol TestProtocol::serverErrorIsSanitized
 protocol TestProtocol::shownOrigins
+protocol TestProtocol::unknownFieldsAreRefused
 qml_smoke
 theme
 theme TestTheme::appTextIsReadable

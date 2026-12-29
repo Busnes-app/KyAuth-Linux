@@ -58,7 +58,8 @@ under the label `kyidentity/1/device-revoke`). The phone keeps the pairing until
 
 Both transports carry the same plaintext: the flat all-string JSON object Android receives
 (`type`, `title`, `body`, `challengeId`, `deviceId`, `deviceUserId`, `purpose`,
-`expiresAtEpochMs`, `devicePlatform`). Both encrypt it with RFC 8291 `aes128gcm` to the device's
+`expiresAtEpochMs`, `devicePlatform`, and from newer servers `username`). The app drops a push with any other
+member, so a server that adds one needs an app that knows it first. Both encrypt it with RFC 8291 `aes128gcm` to the device's
 `pushP256dh`/`pushAuth`. No plaintext path exists.
 
 - `unifiedpush`: WebPush POST to the endpoint, as on the existing branch.
