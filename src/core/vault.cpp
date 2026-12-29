@@ -33,9 +33,8 @@ struct Header {
 };
 
 // Everything that can fail before a passcode is involved.
-std::optional<Header> readHeader(const QString &path)
+std::optional<Header> readHeader(const Content &c)
 {
-    const Content c = readFile(path, kVaultLimit, true);
     if (c.what != Content::Fine)
         return std::nullopt;
     Header h;
@@ -120,7 +119,7 @@ std::optional<Vault> Vault::open(const QString &path, const QString &passcode)
 
 std::optional<Vault> Vault::derive(const QString &path, const QString &passcode)
 {
-    const auto h = readHeader(path);
+    const auto h = readHeader(readFile(path, kVaultLimit, true));
     if (!h)
         return std::nullopt;
     Vault v;
@@ -145,7 +144,9 @@ bool Vault::unseal()
     return true;
 }
 
-bool Vault::readable(const QString &path) { return readHeader(path).has_value(); }
+bool Vault::readable(const QString &path) { return readable(readFile(path, kVaultLimit, true)); }
+
+bool Vault::readable(const Content &file) { return readHeader(file).has_value(); }
 
 bool Vault::tooLarge(const QString &path) { return readFile(path, kVaultLimit, true).tooLarge; }
 

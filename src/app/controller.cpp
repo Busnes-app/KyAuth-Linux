@@ -133,6 +133,11 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, std::sha
         return;
     }
     QFile::setPermissions(m_dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const Result vault = finishTaken(vaultPath(), true);
+    if (vault.what == Result::Beside)
+        say(tr("%1 was stopped in the middle of a change and found two vaults. It uses the one in its place and kept the other "
+               "here: %2. That one may hold accounts that are missing now.").arg(brandName(), vault.where), "warning");
+    finishTaken(statePath());
     loadState();
     m_state = vaultThere() ? QStringLiteral("locked") : QStringLiteral("setup");
     m_pushStatus = tr("Starting push…");
@@ -170,8 +175,10 @@ Controller::Controller(const QString &dataDir, const ScryptParams &kdf, std::sha
 
 bool Controller::vaultThere() const
 {
-    const QFileInfo f(vaultPath());
-    return f.exists() || f.isSymLink();
+    for (const QString &path : {vaultPath(), takenName(vaultPath())}) // the disk may not have put it back yet
+        if (const QFileInfo f(path); f.exists() || f.isSymLink())
+            return true;
+    return false;
 }
 
 bool Controller::ours()
@@ -408,7 +415,8 @@ void Controller::unlock(const QString &passcode)
         return emit tick();
     const QString path = vaultPath();
     // A file that cannot be read never gets as far as a passcode check, so it is never counted.
-    m_unknownInside = false;
+    finishTaken(path);
+    m_unknownFile.clear();
     if (!Vault::readable(path)) {
         m_vaultUnreadable = true;
         emit tick();
@@ -467,7 +475,8 @@ void Controller::unlock(const QString &passcode)
                 }
                 if (v->data.isEmpty()) { // the right passcode, but no vault inside: saving would write over it
                     v->clearKey();
-                    self->m_vaultUnreadable = self->m_unknownInside = true;
+                    self->m_vaultUnreadable = true;
+                    self->m_unknownFile = v->file();
                     emit self->tick();
                     return self->say(tr("The passcode is right, but this %1 cannot read what the vault holds. Nothing was "
                                         "changed. Install the newest %1.").arg(self->brandName()));
@@ -476,7 +485,8 @@ void Controller::unlock(const QString &passcode)
             }
             v->clearKey();
             if (self->m_failures >= kWipeAfterFailures) {
-                self->wipe(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()), "danger");
+                self->wipe(tr("Too many wrong passcodes. %1 erased its data.").arg(self->brandName()), "danger",
+                           [was = v->file()](const Content &c) { return c.what == Content::Fine && c.bytes == was; });
                 return;
             }
             emit self->tick();
@@ -543,21 +553,32 @@ void Controller::eraseUnreadable()
 {
     if (m_state != QLatin1String("locked") || m_busy || !m_vaultUnreadable || !ours())
         return;
-    if (!m_unknownInside && Vault::readable(vaultPath())) { // its storage is back
+    finishTaken(vaultPath());
+    if (m_unknownFile.isEmpty() && Vault::readable(vaultPath())) { // its storage is back
         m_vaultUnreadable = false;
         emit tick();
         return say(tr("The vault can be read again, so nothing was erased. Unlock it."), "warning");
     }
-    wipe(tr("%1 erased its data.").arg(brandName()), "info");
+    wipe(tr("%1 erased its data.").arg(brandName()), "info", [was = m_unknownFile](const Content &c) {
+        return was.isEmpty() ? !Vault::readable(c) : c.what == Content::Fine && c.bytes == was;
+    });
 }
 
-bool Controller::wipe(const QString &done, const char *kind)
+bool Controller::wipe(const QString &done, const char *kind, const SameVault &same)
 {
     lock();
     // First what may fail: until the vault is gone, the count of wrong passcodes and the rest stay.
-    const Removal vault = removeVault(vaultPath(), m_owner);
+    const Removal vault = removeVault(vaultPath(), m_owner, same);
+    if (vault.what == Result::Changed) { // the count stays too: it goes on for the vault that is there now
+        m_vaultUnreadable = false;
+        m_unknownFile.clear();
+        say(tr("Another copy of %1 saved the vault in the same moment, so that vault was not erased. Close that copy, then "
+               "unlock %1.").arg(brandName()), "warning");
+        emit tick();
+        return false;
+    }
     if (!vault) {
-        say(tr("Could not erase the vault file. %1").arg(diskProblem({vault.what, vault.error, vaultPath()})));
+        say(tr("Could not erase the vault file. %1").arg(diskProblem({vault.what, vault.error, vault.where.isEmpty() ? vaultPath() : vault.where})));
         emit tick();
         return false;
     }
@@ -578,7 +599,8 @@ bool Controller::wipe(const QString &done, const char *kind)
     m_upToken.clear();
     m_latestToken.clear();
     m_pending.clear();
-    m_vaultUnreadable = m_unknownInside = m_unpairOpen = false;
+    m_vaultUnreadable = m_unpairOpen = false;
+    m_unknownFile.clear();
     setState(QStringLiteral("setup"));
     setPushStatus(tr("Push stopped. Restart %1 after setting it up again.").arg(brandName()));
     // Said even after an erase that is certain: this app deletes only the file it made.

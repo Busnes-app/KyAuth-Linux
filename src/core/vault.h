@@ -35,6 +35,7 @@ public:
     bool unseal();
     // The file, its format and its KDF header are usable: checked before an attempt is counted.
     static bool readable(const QString &path);
+    static bool readable(const Content &file);
     static bool tooLarge(const QString &path); // more than kVaultLimit: not read at all
     // Every part of the file and of `data` has the form this version writes. If not, nothing may be changed.
     bool known() const;
@@ -45,6 +46,7 @@ public:
     Result save(const std::shared_ptr<Owner> &owner = {});
     // The file still holds what was read or saved last.
     bool unchanged() const;
+    const QByteArray &file() const { return m_file; } // those bytes
     void clearKey();
 
 private:

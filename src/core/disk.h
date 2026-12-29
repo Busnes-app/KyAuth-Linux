@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <memory>
 
 namespace ky {
@@ -102,9 +103,12 @@ struct Write {
 Result writeFile(const QString &path, const QByteArray &bytes, const Write &how);
 
 struct Removal {
-    Result::What what = Result::No; // for the entry at `path`; InTheWay: it is not this app's to delete
+    // For the entry at `path`. InTheWay: it is not this app's to delete. Changed: another program saved a vault in the
+    // same moment, and that one is there.
+    Result::What what = Result::No;
     int error = 0;
     explicit operator bool() const { return what == Result::Yes || what == Result::Unsure; }
+    QString where = {}; // what an error or InTheWay is about; "" for the entry itself
     // What is still there and may hold the vault. This app deletes none of it.
     QString target;         // the entry was a link, and led here
     bool otherName = false; // the file has another name somewhere (a hard link)
@@ -113,9 +117,16 @@ struct Removal {
 // Removes a regular file of this user that has no other name. Nothing there is Yes.
 Removal removePlain(const QString &path, const std::shared_ptr<Owner> &owner = {});
 // Removes the entry of a vault, never what a link leads to, and the file a write of this app left unfinished
-// beside it. Nothing else.
-Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner = {});
+// beside it. Nothing else. `same` tells from the contents whether it is the vault that was judged: any other one stays.
+using SameVault = std::function<bool(const Content &)>;
+Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner = {}, const SameVault &same = {});
 // The name under which a file is written before it is put in place. No person and no other program makes it.
 QString unfinishedName(const QString &path);
+// The name to which a file is taken away while it is looked at, before it is deleted or, where two files cannot change
+// places, replaced. The same holds for it.
+QString takenName(const QString &path);
+// Puts back what a process that ended in that moment left there. Call it at the start, before the file is looked for.
+// If there is a file at `path` again: `keep` gives the one that was left a name of its own (Beside), else it goes.
+Result finishTaken(const QString &path, bool keep = false);
 
 } // namespace ky

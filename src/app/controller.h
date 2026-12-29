@@ -145,7 +145,7 @@ private:
     QString diskProblem(const ky::Result &r) const;
     void clearChallenge();
     // Says `done`, and what is not. False, with nothing else changed, if the vault file could not be erased.
-    bool wipe(const QString &done, const char *kind);
+    bool wipe(const QString &done, const char *kind, const ky::SameVault &same);
     QString vaultPath() const { return m_dir + QStringLiteral("/vault.json"); }
     QString statePath() const { return m_dir + QStringLiteral("/state.json"); }
     bool vaultThere() const; // also when it cannot be read, or is a link to storage that is away
@@ -192,7 +192,7 @@ private:
     QHash<QString, qint64> m_answered; // challenge ID -> expiry: answered, never shown again
     QHash<QString, bool> m_unsure; // challenge ID -> approved: sent, and no word whether it arrived
     bool m_vaultUnreadable = false;
-    bool m_unknownInside = false; // ...because its passcode is right and its contents are not a vault
+    QByteArray m_unknownFile; // ...the file, when its passcode is right and its contents are not a vault
     bool m_readOnly = false;
     bool m_linked = false; // ...because the vault is a link
     bool m_unpairOpen = false;

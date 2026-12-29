@@ -1023,7 +1023,7 @@ private slots:
         c.requests.last().done(200, body, pairingReplyProof(pairingKey(pairingToken), server, c.requests.last().raw, body));
         QVERIFY2(c.notice().contains(QStringLiteral("paired this phone, but")), qPrintable(c.notice()));
         QVERIFY(!c.saveState());
-        QVERIFY(!c.wipe(QStringLiteral("Erased."), "info"));
+        QVERIFY(!c.wipe(QStringLiteral("Erased."), "info", {}));
         QVERIFY2(c.notice().contains(QStringLiteral("Could not erase")), qPrintable(c.notice()));
         QCOMPARE(QDir(path).entryList(QDir::Files), QStringList{QStringLiteral("vault.json")});
         QCOMPARE(bytes(vault), QByteArray("the other copy's"));

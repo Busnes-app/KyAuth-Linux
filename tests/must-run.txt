@@ -1,6 +1,7 @@
 # Every test that has to run, compared both ways by tests/no-skips.sh: ctest's names, the functions of each test
 # program, and the Flatpak job's tests/test_channel.py. A new, renamed or removed test changes this list too.
 chains
+chains TestChains::anEraseLeavesANewerVault
 chains TestChains::aSaveBesideIsNamed
 chains TestChains::theDiskAtEveryStep
 chains TestChains::theResetComesBeforeTheVault
@@ -93,8 +94,11 @@ disk TestDisk::aReplacedFolderIsNoticed
 disk TestDisk::aReplacedLockStopsTheCopy
 disk TestDisk::aSaveInTheSameMomentIsKeptAside
 disk TestDisk::aSaveInTheSameMomentStays
+disk TestDisk::aSaveWithoutSwappingStays
 disk TestDisk::aWriteAtEveryStep
+disk TestDisk::aWriteWithoutSwappingAtEveryStep
 disk TestDisk::endedBetweenTwoNames
+disk TestDisk::erasingLeavesANewerVault
 disk TestDisk::erasingLeavesWhatALinkLeadsTo
 disk TestDisk::erasingNamesTheCopies
 disk TestDisk::erasingStaysInItsFolder
@@ -108,6 +112,7 @@ disk TestDisk::theVaultFileKeepsWhatItDoesNotKnow
 disk TestDisk::whatCannotBeLookedAtStays
 disk TestDisk::whatIsInTheWayStays
 disk TestDisk::whatIsNotChangedKeepsItsBytes
+disk TestDisk::whatWasTakenComesBack
 protocol
 protocol TestProtocol::challengeBinding
 protocol TestProtocol::decisions

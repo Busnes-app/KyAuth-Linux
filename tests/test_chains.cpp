@@ -186,8 +186,10 @@ private slots:
                 QVERIFY2(!more || !said.isEmpty() || c.noticeKind() != QLatin1String("danger"), where.constData());
 
                 // What the app holds and says is what the disk holds.
-                const bool there = QFile::exists(vault);
-                const auto stored = there ? Vault::open(vault, pass) : std::nullopt;
+                // A process that ended with the vault taken away left it for the next start.
+                const QString held = how == steps::Ends && !QFile::exists(vault) ? takenName(vault) : vault;
+                const bool there = QFile::exists(held);
+                const auto stored = there ? Vault::open(held, pass) : std::nullopt;
                 QVERIFY2(!there || stored, where.constData());
                 const QStringList now = there ? holds(stored->data) : QStringList();
                 QVERIFY2(now == t.before || now == t.after, where.constData());
@@ -220,6 +222,7 @@ private slots:
             // The next start.
             FakeController next(dir.path(), fast, Owner::of(dir.path()));
             QCOMPARE(next.m_owner->state(), Owner::Held);
+            QVERIFY2(!QFile::exists(takenName(vault)), where.constData());
             if (next.state() == QLatin1String("setup")) {
                 QVERIFY2(t.before.isEmpty() || t.after.isEmpty(), where.constData());
                 next.createPasscode(pass, pass);
@@ -264,6 +267,47 @@ private slots:
         QCOMPARE(r.what, Result::Beside);
         QCOMPARE(bytes(r.where), theirs);
         QVERIFY2(c.notice().contains(r.where), qPrintable(c.notice()));
+    }
+
+    // Another copy saves a vault just before an erase: after the last wrong passcode, or of a file that cannot be read.
+    // That vault stays, the person is told, and it opens.
+    void anEraseLeavesANewerVault()
+    {
+        for (const bool unreadable : {false, true}) {
+            QTemporaryDir dir, other;
+            QVERIFY(fill(dir.path(), false, 4) && fill(other.path(), true, 0));
+            const QString vault = dir.filePath(QStringLiteral("vault.json"));
+            const QByteArray theirs = bytes(other.filePath(QStringLiteral("vault.json")));
+            const auto save = [&](const QByteArray &text) {
+                QFile f(vault);
+                QVERIFY(QFile::remove(vault) && f.open(QIODevice::WriteOnly) && f.write(text) == text.size());
+            };
+            if (unreadable)
+                save("{}");
+            FakeController c(dir.path(), fast, Owner::of(dir.path()));
+            c.m_ticker.stop();
+            if (unreadable)
+                QVERIFY(unlock(c));
+            steps::healthy();
+            steps::meanwhile = [&](const QByteArray &step) {
+                if (step == "take" && steps::seen.count("take") == 1)
+                    save(theirs);
+            };
+            if (unreadable)
+                c.eraseUnreadable();
+            else
+                QVERIFY(unlock(c, QStringLiteral("999999x")));
+            QCOMPARE(steps::seen.count("take"), 1);
+            steps::healthy();
+            QCOMPARE(bytes(vault), theirs);
+            QCOMPARE(c.state(), QStringLiteral("locked"));
+            QVERIFY2(c.notice().contains(QStringLiteral("was not erased")), qPrintable(c.notice()));
+            QCOMPARE(failuresIn(dir.path()), unreadable ? 4 : int(kWipeAfterFailures));
+            c.m_lastFailureMs = 0; // no waiting here
+            QVERIFY(c.saveState() && unlock(c));
+            QCOMPARE(c.state(), QStringLiteral("unlocked"));
+            QVERIFY(!c.pairing().isEmpty());
+        }
     }
 
     // Four wrong passcodes, the right one, and a disk that does not take the reset. The vault stays closed and says so,

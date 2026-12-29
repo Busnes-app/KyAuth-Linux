@@ -44,8 +44,12 @@ class TestDisk : public QObject {
     Q_OBJECT
 
 private slots:
-    void init() { steps::healthy(); }
-    void cleanup() { steps::healthy(); }
+    void init() { cleanup(); }
+    void cleanup()
+    {
+        steps::healthy();
+        steps::without.clear();
+    }
 
     // Every step of a write, spoiled in every way: the answer is what a reader finds, and the file is whole.
     void aWriteAtEveryStep_data()
@@ -224,7 +228,7 @@ private slots:
         }
     }
 
-    // Where two files cannot change places, the write goes on as it did before.
+    // Where two files cannot change places, the old one is taken away, looked at, and only then replaced.
     void aDiskWithoutSwapping()
     {
         for (const int error : {EINVAL, ENOSYS, EOPNOTSUPP}) {
@@ -234,17 +238,151 @@ private slots:
             steps::only = "swap";
             steps::error = error;
             QCOMPARE(change(path, "2").what, Result::Yes);
-            QCOMPARE(steps::seen.count("rename"), 1);
+            QCOMPARE(steps::seen.count("take"), 1);
             QCOMPARE(bytes(path), QByteArray("2"));
-            // Nothing can be compared afterwards here, so the look before is all there is.
             steps::meanwhile = [&](const QByteArray &step) {
                 if (step == "sync")
                     QVERIFY(put(path, "9")); // as long as what was read
             };
             QCOMPARE(change(path, "3").what, Result::Changed);
+            QCOMPARE(steps::seen.count("take"), 1); // seen before anything was touched
             steps::healthy();
             QCOMPARE(bytes(path), QByteArray("9"));
             QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{QStringLiteral("f")});
+        }
+    }
+
+    // There too a save after the last look stays, whichever step it comes before, and the newest one if there are more.
+    void aSaveWithoutSwappingStays_data()
+    {
+        QTest::addColumn<bool>("linking");
+        QTest::newRow("rename") << false;
+        QTest::newRow("link") << true;
+    }
+    void aSaveWithoutSwappingStays()
+    {
+        QFETCH(bool, linking);
+        const QByteArray read = "1";
+        steps::without = {"swap"};
+        if (linking)
+            steps::without << "rename new";
+        int before = 0, after = 0;
+        for (const int saves : {1, 2, 20}) {
+            bool more = true;
+            for (int at = 0; more; ++at) {
+                QTemporaryDir dir;
+                const QString path = dir.filePath(QStringLiteral("f"));
+                QVERIFY(put(path, read));
+                QByteArray last;
+                bool looked = false;
+                int n = 0;
+                steps::healthy();
+                steps::meanwhile = [&](const QByteArray &step) {
+                    looked = looked || step == "swap"; // the last look is over
+                    if (!looked || n++ < at || n > at + saves)
+                        return;
+                    last = QByteArray::number(n % 7 + 2);
+                    const QString x = path + QStringLiteral(".x");
+                    QVERIFY(put(x, last) && QFile::rename(x, path + QStringLiteral(".y"))
+                            && ::__real_renameat(AT_FDCWD, QFile::encodeName(path + QStringLiteral(".y")).constData(), AT_FDCWD,
+                                                 QFile::encodeName(path).constData()) == 0);
+                };
+                const Result r = writeFile(path, "0", {{}, &read});
+                more = n > at;
+                const QByteArray where = QByteArray::number(at) + ' ' + QByteArray::number(saves) + ' ' + QByteArray::number(r.what)
+                    + ' ' + steps::seen.join(',');
+                steps::healthy();
+                QVERIFY2(r.what == Result::Yes || r.what == Result::Changed, where.constData());
+                QVERIFY2(bytes(path) == (last.isEmpty() ? QByteArray("0") : last), where.constData());
+                QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{QStringLiteral("f")});
+                ++(r.what == Result::Changed ? before : after);
+            }
+        }
+        QVERIFY(before > 3 && after > 3);
+    }
+
+    // Every step of that spoiled in every way: one whole file is there, or comes back at the next start.
+    void aWriteWithoutSwappingAtEveryStep()
+    {
+        const QByteArray old = "old";
+        for (const bool linking : {false, true})
+            for (const steps::How how : {steps::Before, steps::After, steps::Ends}) {
+                steps::without = {"swap"};
+                if (linking)
+                    steps::without << "rename new";
+                int at = 0;
+                for (bool more = true; more; ++at) {
+                    QTemporaryDir dir;
+                    const QString path = dir.filePath(QStringLiteral("f"));
+                    QVERIFY(put(path, old));
+                    steps::spoil(at, how);
+                    const Result r = writeFile(path, "new", {{}, &old});
+                    more = steps::reached();
+                    const QByteArray where = QByteArray::number(at) + ' ' + steps::seen.value(at) + ' ' + QByteArray::number(how) + ' '
+                        + QByteArray::number(linking);
+                    steps::healthy();
+                    QVERIFY2(finishTaken(path), where.constData());
+                    QVERIFY2(bytes(path) == (r ? "new" : old), where.constData());
+                    QVERIFY(change(path, "next"));
+                    QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{QStringLiteral("f")});
+                }
+                QVERIFY(at > 8);
+            }
+    }
+
+    // A process ended with the file taken away. The next one puts it back, or keeps it beside a newer one if asked.
+    void whatWasTakenComesBack()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("f")), taken = takenName(path);
+        QCOMPARE(finishTaken(path).what, Result::Yes);
+        QVERIFY(put(taken, "1"));
+        QCOMPARE(finishTaken(path, true).what, Result::Yes);
+        QCOMPARE(bytes(path), QByteArray("1"));
+        QVERIFY(put(taken, "0"));
+        const Result r = finishTaken(path, true);
+        QCOMPARE(r.what, Result::Beside);
+        QCOMPARE(bytes(r.where), QByteArray("0"));
+        QCOMPARE(bytes(path), QByteArray("1"));
+        QVERIFY(put(taken, "0"));
+        QCOMPARE(finishTaken(path).what, Result::Yes);
+        QCOMPARE(bytes(path), QByteArray("1"));
+        QVERIFY(!QFile::exists(taken) && QDir().mkpath(taken)); // not ours
+        QCOMPARE(finishTaken(path).what, Result::InTheWay);
+        QCOMPARE(change(path, "2").what, Result::InTheWay);
+        QCOMPARE(removeVault(path).what, Result::InTheWay);
+        QCOMPARE(bytes(path), QByteArray("1"));
+    }
+
+    // Another vault is saved at each step of an erase. It is never the one that goes.
+    void erasingLeavesANewerVault()
+    {
+        const auto same = [](const Content &c) { return c.what == Content::Fine && c.bytes == vaultText; };
+        const QByteArray theirs = QByteArray(vaultText).replace('2', '3');
+        for (const bool linking : {false, true}) {
+            steps::without.clear();
+            if (linking)
+                steps::without << "rename new";
+            bool more = true;
+            for (int at = 0; more; ++at) {
+                QTemporaryDir dir;
+                const QString path = dir.filePath(QStringLiteral("vault.json"));
+                QVERIFY(put(path, vaultText));
+                steps::healthy();
+                steps::meanwhile = [&](const QByteArray &) {
+                    if (steps::seen.size() == at + 1)
+                        QVERIFY(put(path + QStringLiteral(".x"), theirs)
+                                && ::__real_renameat(AT_FDCWD, QFile::encodeName(path + QStringLiteral(".x")).constData(), AT_FDCWD,
+                                                     QFile::encodeName(path).constData()) == 0);
+                };
+                const Removal r = removeVault(path, {}, same);
+                more = steps::seen.size() > at;
+                const QByteArray where = QByteArray::number(at) + ' ' + QByteArray::number(r.what) + ' ' + steps::seen.join(',');
+                steps::healthy();
+                QVERIFY2(bytes(path) == (more ? theirs : QByteArray("none")), where.constData());
+                QVERIFY2(!QFile::exists(takenName(path)), where.constData());
+                QVERIFY2(r.what == (more ? Result::Changed : Result::Yes), where.constData());
+            }
         }
     }
 
@@ -376,6 +514,8 @@ private slots:
                     more = steps::reached();
                     const QByteArray where = QByteArray::number(at) + ' ' + steps::seen.value(at) + ' ' + QByteArray::number(how);
                     steps::healthy();
+                    if (how == steps::Ends && !r) // the next start puts it back
+                        QVERIFY2(finishTaken(path), where.constData());
                     QVERIFY2(QFile::exists(path) == !r, where.constData());
                     QVERIFY2(r || r.error == EIO, where.constData());
                     if (r.what == Result::Yes && whole) // nothing is left, or it is named
@@ -406,6 +546,23 @@ private slots:
                 QVERIFY(!seen.contains("delete"));
                 QCOMPARE(bytes(path), vaultText);
             }
+        for (const int which : {2, 3}) { // the look at the vault itself, and at what was taken away
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("vault.json"));
+            QVERIFY(put(path, vaultText));
+            steps::healthy();
+            steps::meanwhile = [&](const QByteArray &step) {
+                steps::only = step == "look" && steps::seen.count("look") == which ? "look" : "";
+            };
+            const Removal r = removeVault(path);
+            const auto seen = steps::seen;
+            steps::healthy();
+            QCOMPARE(r.what, Result::No);
+            QCOMPARE(r.error, EIO);
+            QCOMPARE(seen.contains("take"), which == 3);
+            QVERIFY(!seen.contains("delete"));
+            QCOMPARE(bytes(path), vaultText);
+        }
     }
 
     // Erasing takes our own entry. What a link leads to, and every other name of the file, is still there: said.

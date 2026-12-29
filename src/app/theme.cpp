@@ -237,6 +237,7 @@ struct Saved {
 
 Theme::Theme(const QString &settingsFile, QObject *parent) : QObject(parent), m_file(settingsFile)
 {
+    ky::finishTaken(m_file);
     const Saved saved(m_file, true);
     m_choice = migrate(saved.pair, saved.mode);
     if (!saved.pair.isEmpty() && (m_choice.pair != saved.pair || m_choice.mode != saved.mode))

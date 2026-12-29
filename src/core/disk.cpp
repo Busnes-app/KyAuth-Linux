@@ -25,10 +25,14 @@ bool regularAndOurs(const struct stat &s) { return S_ISREG(s.st_mode) && s.st_ui
 
 bool isPlain(const struct stat &s) { return regularAndOurs(s) && s.st_nlink == 1; }
 
-bool gone(const QByteArray &path)
+// Names are paths, or names in an open folder `dir`.
+bool gone(const QByteArray &path, int dir = AT_FDCWD)
 {
-    struct stat s;
-    return ::lstat(path.constData(), &s) != 0 && errno == ENOENT;
+    const int fd = ::openat(dir, path.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT;
+    ::close(fd);
+    return false;
 }
 
 // 0, or why the disk did not confirm what changed in a folder. A new name or a removal is only certain then.
@@ -79,14 +83,14 @@ std::optional<QByteArray> readAll(int fd, qint64 limit)
 }
 
 // 0 or errno. Puts `from` at `to`, which must not exist, in one step.
-int moveNew(const QByteArray &from, const QByteArray &to)
+int moveNew(const QByteArray &from, const QByteArray &to, int dir = AT_FDCWD)
 {
-    if (::renameat2(AT_FDCWD, from.constData(), AT_FDCWD, to.constData(), RENAME_NOREPLACE) == 0)
+    if (::renameat2(dir, from.constData(), dir, to.constData(), RENAME_NOREPLACE) == 0)
         return 0;
     if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
         return errno;
     // The file system cannot do that. A second name for the file refuses an existing one as well.
-    return ::link(from.constData(), to.constData()) == 0 ? 0 : errno;
+    return ::linkat(dir, from.constData(), dir, to.constData(), 0) == 0 ? 0 : errno;
 }
 
 // 0 or errno. What is at `from` and what is at `to` change places in one step, so neither is ever missing or lost.
@@ -123,6 +127,44 @@ int dropUnfinished(const QByteArray &from, const QByteArray &to)
     return gone(from) ? 0 : error; // it can work and still say no
 }
 
+// 0 when nothing is at `taken` any more, errno, or kForeign for something this app did not put there. What was taken
+// away from `to` goes back. If a newer file came to `to` meanwhile, that one stays and the taken one is deleted.
+// `any`: this process has just taken it, whatever it is.
+int putBack(const QByteArray &taken, const QByteArray &to, int dir = AT_FDCWD, bool any = false)
+{
+    struct stat s;
+    if (::fstatat(dir, taken.constData(), &s, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT ? 0 : errno;
+    const bool ours = regularAndOurs(s) || (S_ISLNK(s.st_mode) && s.st_uid == ::geteuid());
+    if (!ours && !any)
+        return kForeign;
+    int error = moveNew(taken, to, dir);
+    if (gone(taken, dir)) // it can work and still say no
+        return 0;
+    if (error && error != EEXIST)
+        return error;
+    if (!ours)
+        return kForeign;
+    error = ::unlinkat(dir, taken.constData(), 0) == 0 ? 0 : errno; // the second name, or the older file
+    return gone(taken, dir) ? 0 : error;
+}
+
+// Gives the file `file`, at `from`, a name beside `to` that no write takes away. "" with an error when that fails.
+QString keepAside(const QByteArray &from, const QByteArray &to, const struct stat &file, int *error)
+{
+    for (int n = 1; n < 100; ++n) {
+        const QByteArray aside = to + ".other-copy" + (n > 1 ? "-" + QByteArray::number(n) : QByteArray());
+        *error = moveNew(from, aside);
+        if (*error == EEXIST && !isAt(aside, file))
+            continue;
+        if (!isAt(aside, file))
+            break;
+        drop(from); // there only when it got a second name
+        return QFile::decodeName(aside);
+    }
+    return {};
+}
+
 bool looksLikeVault(const QString &path)
 {
     const QJsonObject o = QJsonDocument::fromJson(readFile(path, kVaultLimit, true).bytes).object();
@@ -143,13 +185,18 @@ QString unfinishedName(const QString &path)
     return path + QStringLiteral(".unfinished-07543aba-a831-4bc0-a040-4b44c635ddee");
 }
 
-Content readFile(const QString &path, qint64 limit, bool follow)
+QString takenName(const QString &path)
 {
-    const QByteArray name = QFile::encodeName(path);
+    return path + QStringLiteral(".taken-07543aba-a831-4bc0-a040-4b44c635ddee");
+}
+
+namespace {
+Content readAt(int dir, const QByteArray &name, qint64 limit, bool follow)
+{
     Content c;
-    const int fd = ::open(name.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
+    const int fd = ::openat(dir, name.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
     if (fd < 0) {
-        c.what = errno == ENOENT && gone(name) ? Content::Missing : Content::Refused;
+        c.what = errno == ENOENT && gone(name, dir) ? Content::Missing : Content::Refused;
         return c;
     }
     struct stat s;
@@ -164,6 +211,12 @@ Content readFile(const QString &path, qint64 limit, bool follow)
     }
     ::close(fd);
     return c;
+}
+} // namespace
+
+Content readFile(const QString &path, qint64 limit, bool follow)
+{
+    return readAt(AT_FDCWD, QFile::encodeName(path), limit, follow);
 }
 
 // ---- One copy per folder --------------------------------------------------------------------
@@ -308,19 +361,55 @@ Result synced(const QString &path)
     return {error ? Result::Unsure : Result::Yes, error};
 }
 
+// The same as replace() where two files cannot change places. The old file is taken away to a name of its own and looked
+// at there. Then the new one gets the name only if it is still free. So no file is ever replaced, whenever another
+// program saves. A process that ends in between leaves the old file at takenName(), and the next start puts it back.
+Result replaceInTurn(const QString &path, const QByteArray &from, const QByteArray &to, const struct stat &mine, const QByteArray &was)
+{
+    const QByteArray taken = QFile::encodeName(takenName(path));
+    // Can this disk give a file a name only if that is free? Tried with the new file, before the old one is touched.
+    int error = moveNew(from, taken);
+    if (!isAt(from, mine))
+        error = moveNew(taken, from);
+    drop(taken);
+    if (!isAt(from, mine) || !gone(taken) || error) {
+        dropUnfinished(from, to);
+        return {Result::No, error ? error : EIO};
+    }
+    error = ::renameat(AT_FDCWD, to.constData(), AT_FDCWD, taken.constData()) == 0 ? 0 : errno;
+    if (gone(taken)) {
+        dropUnfinished(from, to);
+        return error == ENOENT ? Result{Result::Changed} : Result{Result::No, error};
+    }
+    const Content old = readFile(QFile::decodeName(taken), was.size(), false);
+    const bool same = old.what == Content::Fine && old.own && old.bytes == was;
+    if (same) {
+        error = moveNew(from, to);
+        if (!error || isAt(to, mine)) { // it can work and still say no
+            dropUnfinished(from, to); // there only when it got a second name
+            const Result kept = synced(path);
+            drop(taken);
+            return kept;
+        }
+    }
+    const int left = putBack(taken, to, AT_FDCWD, true);
+    dropUnfinished(from, to);
+    synced(path);
+    if (left == kForeign)
+        return {Result::InTheWay, 0, takenName(path)};
+    if (left || (same && error != EEXIST))
+        return {Result::No, left ? left : error};
+    return {Result::Changed};
+}
+
 // Puts the new file `mine`, at `from`, in the place of the one that holds `was`. A released version may save
 // between the last look and this without asking for the lock. So the two files change places, and what was replaced
 // is looked at afterwards: another content goes back.
 Result replace(const QString &path, const QByteArray &from, const QByteArray &to, const struct stat &mine, const QByteArray &was)
 {
     int error = swap(from, to);
-    if (error == EINVAL || error == ENOSYS || error == EOPNOTSUPP) { // the file system cannot do that
-        error = ::rename(from.constData(), to.constData()) == 0 ? 0 : errno;
-        if (!error || isAt(to, mine)) // it can work and still say no
-            return synced(path);
-        dropUnfinished(from, to);
-        return {Result::No, error};
-    }
+    if (error == EINVAL || error == ENOSYS || error == EOPNOTSUPP) // the file system cannot do that
+        return replaceInTurn(path, from, to, mine, was);
     if (error && !isAt(to, mine)) {
         dropUnfinished(from, to);
         return error == ENOENT ? Result{Result::Changed} : Result{Result::No, error};
@@ -346,19 +435,26 @@ Result replace(const QString &path, const QByteArray &from, const QByteArray &to
     }
     // It does not go back. It gets a name that no write takes away.
     const auto what = isAt(to, mine) ? Result::Beside : Result::Changed;
-    for (int n = 1; n < 100; ++n) {
-        const QByteArray aside = to + ".other-copy" + (n > 1 ? "-" + QByteArray::number(n) : QByteArray());
-        error = moveNew(from, aside);
-        if (error == EEXIST && !isAt(aside, next))
-            continue;
-        if (!isAt(aside, next))
-            break;
-        drop(from); // there only when it got a second name
-        return {what, synced(path).error, QFile::decodeName(aside)};
-    }
+    if (const QString aside = keepAside(from, to, next, &error); !aside.isEmpty())
+        return {what, synced(path).error, aside};
     return {what, error, QFile::decodeName(from)};
 }
 } // namespace
+
+Result finishTaken(const QString &path, bool keep)
+{
+    const QByteArray taken = QFile::encodeName(takenName(path)), to = QFile::encodeName(path);
+    struct stat s;
+    if (keep && !gone(to) && ::lstat(taken.constData(), &s) == 0 && regularAndOurs(s) && !isAt(to, s)) {
+        int error = 0;
+        const QString aside = keepAside(taken, to, s, &error);
+        return aside.isEmpty() ? Result{Result::No, error} : Result{Result::Beside, synced(path).error, aside};
+    }
+    const bool none = gone(taken);
+    if (const int error = none ? 0 : putBack(taken, to))
+        return error == kForeign ? Result{Result::InTheWay, 0, takenName(path)} : Result{Result::No, error};
+    return none ? Result{Result::Yes} : synced(path);
+}
 
 Result writeFile(const QString &path, const QByteArray &bytes, const Write &how)
 {
@@ -366,6 +462,8 @@ Result writeFile(const QString &path, const QByteArray &bytes, const Write &how)
     const QByteArray to = QFile::encodeName(path), from = QFile::encodeName(unfinished);
     if (how.owner && !how.owner->holds()) // the unfinished file there may be another copy's
         return {Result::NotOurs};
+    if (const int error = putBack(QFile::encodeName(takenName(path)), to))
+        return error == kForeign ? Result{Result::InTheWay, 0, takenName(path)} : Result{Result::No, error};
     if (const int error = dropUnfinished(from, to)) // left by a process that ended half way
         return error == kForeign ? Result{Result::InTheWay, 0, unfinished} : Result{Result::No, error};
     const int fd = ::open(from.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -455,7 +553,68 @@ Removal removePlain(const QString &path, const std::shared_ptr<Owner> &owner)
     return r;
 }
 
-Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner)
+namespace {
+// Removes the vault's entry in an open folder. A released version may save at any moment without asking for the lock.
+// So the entry first gets a name of its own, where no save reaches it, is looked at there, and only then deleted.
+Removal takeVault(int dir, const QString &path, const SameVault &same)
+{
+    const QByteArray name = QFile::encodeName(QFileInfo(path).fileName()), taken = QFile::encodeName(QFileInfo(takenName(path)).fileName());
+    struct stat s;
+    const auto look = [&](const QByteArray &at) { return ::fstatat(dir, at.constData(), &s, AT_SYMLINK_NOFOLLOW) == 0 ? 0 : errno; };
+    const auto may = [&] { return S_ISLNK(s.st_mode) || regularAndOurs(s); };
+    Removal r;
+    r.where = path;
+    const auto refuse = [&](Result::What what, int error) {
+        if (const int left = putBack(taken, name, dir, true)) {
+            what = left == kForeign ? Result::InTheWay : Result::No;
+            error = left == kForeign ? 0 : left;
+            r.where = takenName(path);
+        }
+        syncFolder(dir);
+        r.what = what;
+        r.error = error;
+        return r;
+    };
+    if (const int left = putBack(taken, name, dir)) { // from a process that ended half way
+        r.what = left == kForeign ? Result::InTheWay : Result::No;
+        r.error = left == kForeign ? 0 : left;
+        r.where = takenName(path);
+        return r;
+    }
+    r.error = look(name);
+    if (r.error && r.error != ENOENT) // nothing is known about it, so nothing is done
+        return r;
+    if (!r.error) {
+        if (!may()) {
+            r.what = Result::InTheWay;
+            return r;
+        }
+        const int error = ::renameat(dir, name.constData(), dir, taken.constData()) == 0 ? 0 : errno;
+        if (gone(taken, dir) && error != ENOENT)
+            return refuse(Result::No, error);
+        if (!gone(taken, dir)) { // it can work and still say no
+            if (const int unknown = look(taken))
+                return refuse(Result::No, unknown);
+            if (!may() || (same && !same(readAt(dir, taken, kVaultLimit, true))))
+                return refuse(Result::Changed, 0);
+            // Kept open, to see whether it still has a name when this one is gone.
+            const int fd = S_ISREG(s.st_mode) ? ::openat(dir, taken.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
+            const int kept = ::unlinkat(dir, taken.constData(), 0) == 0 ? 0 : errno;
+            struct stat left;
+            r.otherName = fd >= 0 && ::fstat(fd, &left) == 0 && left.st_nlink > 0;
+            if (fd >= 0)
+                ::close(fd);
+            if (!gone(taken, dir))
+                return refuse(Result::No, kept);
+        }
+    }
+    r.error = syncFolder(dir);
+    r.what = r.error ? Result::Unsure : Result::Yes;
+    return r;
+}
+} // namespace
+
+Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner, const SameVault &same)
 {
     Removal r;
     const int dir = openFolder(path, owner, &r);
@@ -468,25 +627,21 @@ Removal removeVault(const QString &path, const std::shared_ptr<Owner> &owner)
         if (target.isEmpty())
             target = entry.symLinkTarget();
     }
-    // Kept open, to see whether it still has a name when this one is gone.
-    const int fd = target.isEmpty() ? ::open(QFile::encodeName(path).constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
-    r = removeName(dir, path, [](const struct stat &s) { return S_ISLNK(s.st_mode) || regularAndOurs(s); });
+    r = takeVault(dir, path, same);
     if (r) {
         const Removal rest = removeName(dir, unfinishedName(path), isPlain); // still there: it is among the copies
         if (rest.what == Result::Unsure) {
             r.what = Result::Unsure;
             r.error = rest.error;
         }
+        if (!gone(QFile::encodeName(entry.fileName()), dir)) // saved again since
+            r.what = Result::Changed;
         r.target = target;
-        struct stat s;
-        r.otherName = fd >= 0 && ::fstat(fd, &s) == 0 && s.st_nlink > 0;
         const QDir folder = entry.dir();
         for (const QString &name : folder.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
             if (const QString file = folder.filePath(name); file != target && (name.contains(entry.fileName()) || looksLikeVault(file)))
                 r.copies << file;
     }
-    if (fd >= 0)
-        ::close(fd);
     ::close(dir);
     return r;
 }
