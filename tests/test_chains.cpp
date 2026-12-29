@@ -310,6 +310,27 @@ private slots:
         }
     }
 
+    // A process ended with the vault taken away. Alone it goes back in place. Beside another vault it is kept and named.
+    void aTakenVaultIsFoundAtTheStart()
+    {
+        for (const bool another : {false, true}) {
+            QTemporaryDir dir;
+            QVERIFY(fill(dir.path(), false, 2));
+            const QString vault = dir.filePath(QStringLiteral("vault.json"));
+            const QByteArray first = bytes(vault);
+            QVERIFY(QFile::rename(vault, takenName(vault)));
+            QVERIFY(!another || QFile::copy(takenName(vault), vault));
+            FakeController c(dir.path(), fast, Owner::of(dir.path()));
+            QCOMPARE(c.state(), QStringLiteral("locked"));
+            QCOMPARE(c.m_failures, 2);
+            QCOMPARE(bytes(vault), first);
+            const QString aside = vault + QStringLiteral(".other-copy");
+            QCOMPARE(QFile::exists(aside), another);
+            QCOMPARE(c.notice().contains(aside), another);
+            QVERIFY(!QFile::exists(takenName(vault)));
+        }
+    }
+
     // Four wrong passcodes, the right one, and a disk that does not take the reset. The vault stays closed and says so,
     // so nobody goes on in the belief that the four are forgotten.
     void theResetComesBeforeTheVault()

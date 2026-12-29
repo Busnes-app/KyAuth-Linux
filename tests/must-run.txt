@@ -3,6 +3,7 @@
 chains
 chains TestChains::anEraseLeavesANewerVault
 chains TestChains::aSaveBesideIsNamed
+chains TestChains::aTakenVaultIsFoundAtTheStart
 chains TestChains::theDiskAtEveryStep
 chains TestChains::theResetComesBeforeTheVault
 chains TestChains::theServerAtEveryStep
